@@ -143,6 +143,19 @@ if [[ "${HERDR_AUTOSTART:-true}" != "false" ]] && command -v herdr >/dev/null; t
   HERDR_PID=$!
 fi
 
+# 6c. Procesos propios del usuario (loops, workers, watchdogs): cada ejecutable de
+#     ~/.config/ai-workspace/autostart.d recibe "start" aquí y "stop" al apagar (ver config/autostart.sh).
+#     Todo corre como "ai" con un entorno limpio: root no lista ni sigue nada del home. Límite total
+#     de 90 s al arrancar y 15 s al apagar (stop_grace_period: 30s, y devdb y sshd todavía tienen que parar).
+AUTOSTART=/etc/ai-workspace/autostart.sh
+autostart() {   # autostart start|stop LIMITE_TOTAL_EN_SEGUNDOS
+  [[ -r "$AUTOSTART" ]] || return 0
+  timeout -k 5 "$2" runuser -u "$USERNAME" -- env -i HOME="$HOME_DIR" USER="$USERNAME" LOGNAME="$USERNAME" \
+    PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 bash "$AUTOSTART" "$1" \
+    || log "AVISO: autostart $1 terminó con errores (detalle en ~/.config/ai-workspace/autostart.log)"
+}
+autostart start 90
+
 # 7. Validar configuración y arrancar
 # sshd no va con exec: tini solo avisa a este proceso, y PostgreSQL/Redis (devdb) morirían por SIGKILL.
 # Al recibir TERM/INT se detienen limpio las bases de datos y luego sshd (stop_grace_period: 30s).
@@ -152,6 +165,9 @@ SSHD_PID=$!
 
 shutdown() {
   trap '' TERM INT
+  # Primero los procesos del usuario: pueden depender de PostgreSQL/Redis (devdb), que se detienen después
+  log "Deteniendo procesos de autostart.d..."
+  autostart stop 15
   if [[ -n "$HERDR_PID" ]]; then
     log "Deteniendo Herdr..."
     run_as_ai herdr server stop >/dev/null 2>&1 || kill -TERM "$HERDR_PID" 2>/dev/null || true
