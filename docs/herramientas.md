@@ -173,6 +173,23 @@ agy                # Antigravity CLI. La primera vez muestra una URL: ábrela en
 - Una prerelease (por ejemplo `0.9.5-rc.1`) cuenta como anterior a su versión final. Si no se puede leer la versión de tu copia, se conserva y el arranque lo avisa en el log.
 - Para volver a la versión de la imagen: `rm ~/.local/bin/gentle-ai` (o `herdr`) y reinicia el contenedor.
 
+**Pi** es un paquete npm, no un binario suelto, así que funciona distinto: `pi update` usa `PI_SELF_UPDATE_COMMAND` (definida en `config/env.sh`), que instala la última versión en `~/.npm-global` sin root. Esa copia va antes que la de la imagen en el `PATH` y **no** se reemplaza sola cuando la imagen trae una más nueva. Para volver a la versión de la imagen (`PI_VERSION`): `npm rm -g @earendil-works/pi-coding-agent`. Para fijar una versión en todo el equipo, sube `PI_VERSION` en el `.env` y ejecuta `./setup.sh update`.
+
+### Procesos que arrancan con el contenedor (autostart.d)
+
+En el contenedor no hay systemd ni cron, y `entrypoint.sh` es de root. Para que un proceso tuyo (un loop de datos, un worker, un watchdog) vuelva solo después de reiniciar el contenedor, pon un ejecutable en `~/.config/ai-workspace/autostart.d/`:
+
+```bash
+mkdir -p ~/.config/ai-workspace/autostart.d
+ln -s /workspace/mi-proyecto/scripts/live_loop.sh ~/.config/ai-workspace/autostart.d/10-live-loop
+```
+
+- Al arrancar el contenedor, cada ejecutable recibe `start`, en orden por nombre (usa prefijos `10-`, `20-`…). Al apagarlo recibe `stop`, en orden inverso y antes de que se detengan PostgreSQL y Redis.
+- Corre como `ai`, con el mismo entorno que una sesión SSH, desde `~`.
+- `start` debe dejar el proceso en segundo plano y terminar rápido. Cada llamada tiene 20 s, y todo el bloque 90 s al arrancar y 15 s al apagar. Un script que se cuelga se mata y el contenedor arranca igual.
+- La salida y los fallos quedan en `~/.config/ai-workspace/autostart.log` (se rota al pasar 1 MB). Para desactivar uno, bórralo de la carpeta o quítale el permiso de ejecución.
+- Esto resuelve que el proceso **arranque**, no que **funcione**: un loop vivo que no escribe datos sigue pasando inadvertido. Haz que tu `status` revise la fecha del último dato, no solo el PID.
+
 ### Doppler (secretos)
 
 La CLI de [Doppler](https://docs.doppler.com) evita dejar API keys y contraseñas en archivos `.env` dentro de los proyectos.

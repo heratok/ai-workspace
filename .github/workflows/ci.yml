@@ -29,14 +29,14 @@ jobs:
       - name: Sintaxis bash
         timeout-minutes: 5
         run: |
-          for f in install.sh setup.sh aiws entrypoint.sh config/devdb config/ws-doctor config/extra-root.sh config/seed-guide.sh config/fetch-script.sh migrations/*.sh lib/*.sh scripts/*.sh tests/*.sh; do
+          for f in install.sh setup.sh aiws entrypoint.sh config/devdb config/ws-doctor config/extra-root.sh config/seed-guide.sh config/autostart.sh config/fetch-script.sh migrations/*.sh lib/*.sh scripts/*.sh tests/*.sh; do
             bash -n "$f" && echo "ok $f"
           done
           sh -n config/env.sh
       - name: ShellCheck (nivel warning, siguiendo los módulos de lib/)
         timeout-minutes: 10
         run: |
-          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -x --source-path=SCRIPTDIR -S warning install.sh setup.sh aiws entrypoint.sh config/devdb config/ws-doctor config/extra-root.sh config/seed-guide.sh config/fetch-script.sh migrations/*.sh scripts/*.sh tests/*.test.sh tests/run-all.sh tests/helpers/*.sh
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -x --source-path=SCRIPTDIR -S warning install.sh setup.sh aiws entrypoint.sh config/devdb config/ws-doctor config/extra-root.sh config/seed-guide.sh config/autostart.sh config/fetch-script.sh migrations/*.sh scripts/*.sh tests/*.test.sh tests/run-all.sh tests/helpers/*.sh
           # Los módulos de lib/ comparten variables con setup.sh (colores, datos de la instancia): SC2034/SC2154 no aplican
           docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -x --source-path=SCRIPTDIR -S warning -e SC2034,SC2154 lib/*.sh
       - name: Pruebas de multi-instancia
@@ -48,6 +48,9 @@ jobs:
       - name: Pruebas de la guía para agentes
         timeout-minutes: 5
         run: bash tests/guide.test.sh
+      - name: Pruebas de autostart.d (procesos del usuario)
+        timeout-minutes: 5
+        run: bash tests/autostart.test.sh
       - name: Pruebas de restauración de respaldos
         timeout-minutes: 5
         run: bash tests/restore.test.sh

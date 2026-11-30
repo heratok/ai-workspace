@@ -30,6 +30,8 @@ Los instaladores `curl | sh` que escriben en el home funcionan (opencode, bun, r
 
 - Persiste: lo que instales en `~` y en `/workspace`.
 - No persiste: `/usr/local`, `/opt` y `/etc` (se reconstruyen con la imagen).
+- Proyectos: clónalos en `/workspace/<repo>` y abre la sesión del agente con el cwd en el repo (los workers lo exigen).
+- Procesos que deben sobrevivir a un reinicio (loops, workers): no hay systemd ni cron. Pon un ejecutable que acepte `start` y `stop` (rápidos: el proceso va en segundo plano) en `~/.config/ai-workspace/autostart.d/`. Log: `~/.config/ai-workspace/autostart.log`.
 
 ## Servicios y variables ya definidas
 

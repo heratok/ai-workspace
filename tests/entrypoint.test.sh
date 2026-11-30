@@ -39,6 +39,7 @@ start_ws() {
   docker run -d --name "$P-$name" --init "${CAPS[@]}" --security-opt no-new-privileges:true "$@" \
     -v "$P-$name-home:/home/ai" -v "$P-$name-ws:/workspace" -v "$P-$name-keys:/etc/ssh/host_keys" \
     -v "$ROOT/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro" \
+    -v "$ROOT/config/autostart.sh:/etc/ai-workspace/autostart.sh:ro" \
     -v "$ROOT/config/sshd-ai-workspace.conf:/etc/ssh/sshd_config.d/10-ai-workspace.conf:ro" \
     "$IMAGE" >/dev/null
 }
@@ -179,10 +180,43 @@ t_broken_user_tool_copy_cannot_block_boot() {   # una copia que se cuelga, ignor
   assert_eq "la copia del usuario corrió como ai" 1000 "$(docker exec "$P-hang" sort -u /tmp/who-ran-tool 2>/dev/null | tr '\n' ' ' | xargs)"
 }
 
+t_autostart_survives_restart_and_stops_cleanly() {   # un loop del usuario vuelve solo tras reiniciar el contenedor
+  start_ws auto -e HERDR_AUTOSTART=false; wait_ready auto || { nok "el contenedor no arrancó"; return 0; }
+  # Un "loop" típico: start lo deja en segundo plano con setsid; stop lo mata. Anota quién lo ejecutó.
+  docker exec -i -u ai "$P-auto" sh -c 'mkdir -p ~/.config/ai-workspace/autostart.d \
+    && cat > ~/.config/ai-workspace/autostart.d/10-loop && chmod 755 ~/.config/ai-workspace/autostart.d/10-loop' <<'EOF'
+#!/usr/bin/env bash
+echo "$1 $(id -un)" >> /tmp/loop-calls
+case "$1" in
+  start) setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $! > /tmp/loop.pid ;;
+  stop)  kill "$(cat /tmp/loop.pid)" 2>/dev/null; echo "stopped" >> ~/loop-stopped ;;
+esac
+EOF
+  restart_ws auto || { nok "no rearrancó"; return 0; }
+  assert_has "start como ai tras reiniciar" "$(docker exec "$P-auto" cat /tmp/loop-calls 2>/dev/null)" "start ai"
+  assert_eq "el loop sigue vivo después del arranque" yes \
+    "$(docker exec "$P-auto" sh -c 'kill -0 "$(cat /tmp/loop.pid)" 2>/dev/null && echo yes')"
+  assert_has "log del entrypoint" "$(docker logs "$P-auto" 2>&1)" "10-loop start: ok"
+  docker stop -t 30 "$P-auto" >/dev/null
+  local code; code="$(docker inspect -f '{{.State.ExitCode}}' "$P-auto")"
+  if [[ "$code" == 137 ]]; then nok "el contenedor murió por SIGKILL (137)"; else ok; fi
+  assert_has "stop al apagar" "$(docker cp "$P-auto:/home/ai/loop-stopped" - 2>/dev/null | tar -xO)" "stopped"
+}
+
+t_broken_autostart_script_cannot_block_boot() {   # se cuelga e ignora TERM: el contenedor arranca igual
+  start_ws autohang -e HERDR_AUTOSTART=false; wait_ready autohang || { nok "el contenedor no arrancó"; return 0; }
+  as_ai autohang 'mkdir -p ~/.config/ai-workspace/autostart.d && printf "#!/bin/bash\ntrap \"\" TERM\nsleep 600\n" \
+    > ~/.config/ai-workspace/autostart.d/10-hang && chmod 755 ~/.config/ai-workspace/autostart.d/10-hang'
+  restart_ws autohang || { nok "el arranque se colgó por un script de autostart.d"; return 0; }
+  ok
+  assert_has "avisa en el log" "$(as_ai autohang 'cat ~/.config/ai-workspace/autostart.log')" "FALLÓ"
+}
+
 for t in t_fresh_home_gets_install_dirs_owned_by_ai t_planted_symlinks_are_not_followed_by_root t_sshd_forwarding_is_restricted \
          t_stop_shuts_down_devdb_cleanly t_herdr_server_starts_with_the_container t_herdr_autostart_can_be_disabled \
          t_self_updating_tools_get_a_user_copy t_user_tool_copy_is_kept_unless_the_image_is_newer \
-         t_user_tool_versions_compare_prereleases_and_unreadable_copies t_broken_user_tool_copy_cannot_block_boot; do
+         t_user_tool_versions_compare_prereleases_and_unreadable_copies t_broken_user_tool_copy_cannot_block_boot \
+         t_autostart_survives_restart_and_stops_cleanly t_broken_autostart_script_cannot_block_boot; do
   run "$t"
 done
 

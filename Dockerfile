@@ -242,6 +242,7 @@ COPY config/env.sh   /etc/ai-workspace/env.sh
 COPY config/zshrc    /etc/ai-workspace/zshrc
 COPY config/AGENTS.md /etc/ai-workspace/AGENTS.md
 COPY config/seed-guide.sh /etc/ai-workspace/seed-guide.sh
+COPY config/autostart.sh /etc/ai-workspace/autostart.sh
 COPY --chown=${USER_UID}:${USER_GID} config/skel/zshrc /etc/skel-ai/.zshrc
 COPY config/sshd-ai-workspace.conf /etc/ssh/sshd_config.d/10-ai-workspace.conf
 COPY --chmod=755 config/ws-doctor /usr/local/bin/ws-doctor
