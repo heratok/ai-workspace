@@ -205,7 +205,9 @@ RUN if [[ "${INSTALL_DOPPLER}" == "true" ]]; then \
 # Su instalador verifica el SHA-512 del manifiesto (instala en ~/.local/bin; se mueve a /usr/local/bin para que
 # no lo oculte el volumen ai_home). "./setup.sh update" (sin caché) la renueva.
 # fetch-script.sh: el CDN de Google a veces entrega el instalador en gzip sin avisar
-ARG INSTALL_AGY=true
+# Apagado por defecto (285 MB y el único sin versión fijada): quien lo use lo instala dentro del workspace, sin root,
+# con "curl -fsSL https://antigravity.google/cli/install.sh | bash" (queda en ~/.local/bin, en el volumen).
+ARG INSTALL_AGY=false
 COPY --chmod=755 config/fetch-script.sh /tmp/fetch-script.sh
 RUN if [[ "${INSTALL_AGY}" == "true" ]]; then \
       tmp_home="$(mktemp -d)" \

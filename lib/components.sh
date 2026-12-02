@@ -8,7 +8,7 @@ COMPONENTS=(
   "INSTALL_CLAUDE|Claude Code|true|agente de Anthropic (claude)"
   "INSTALL_PI|Pi|true|agente pi-coding-agent"
   "INSTALL_OPENCODE|opencode|false|agente opencode (opencode-ai)"
-  "INSTALL_AGY|Antigravity CLI|true|agente de Google (agy)"
+  "INSTALL_AGY|Antigravity CLI|false|agente de Google (agy, 285 MB; también se instala dentro del workspace)"
   "INSTALL_GENTLE_AI|Gentle AI|true|memoria y flujos para tus agentes (gentle-ai)"
   "INSTALL_HERDR|Herdr|true|sesiones de agentes persistentes (herdr)"
   "INSTALL_PLAYWRIGHT|Playwright|true|navegador para agentes: playwright, -cli, -mcp (Chromium se descarga al arrancar, ~680 MB)"

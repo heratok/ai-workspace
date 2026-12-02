@@ -58,7 +58,8 @@ echo "Componentes:"
 agent claude    claude --version
 agent pi        pi --version
 agent opencode  opencode --version
-present agy   agy
+if command -v agy >/dev/null; then ok agy "$(command -v agy)"
+else printf '  - %-14s %s\n' agy "no instalado: curl -fsSL https://antigravity.google/cli/install.sh | bash (queda en ~/.local/bin)"; fi
 opt gentle-ai gentle-ai --version
 present herdr herdr
 opt doppler   doppler --version

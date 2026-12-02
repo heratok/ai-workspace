@@ -39,7 +39,7 @@ Si cambias una variable de la imagen (`NODE_*`, `NPM_*`, `INSTALL_*`, `PG_*`, `U
 |---|---|---|
 | `NODE_MAJOR` | `24` | Versión mayor de Node.js |
 | `NODE_VERSION` | *(vacía = última del major)* | Versión exacta de Node (p. ej. `24.11.1`) para builds reproducibles |
-| `INSTALL_CLAUDE` / `INSTALL_PI` / `INSTALL_OPENCODE` / `INSTALL_AGY` / `INSTALL_GENTLE_AI` / `INSTALL_PLAYWRIGHT` | `true` (opencode: `false`) | Componentes de la imagen. Elígelos con `./setup.sh components` |
+| `INSTALL_CLAUDE` / `INSTALL_PI` / `INSTALL_OPENCODE` / `INSTALL_AGY` / `INSTALL_GENTLE_AI` / `INSTALL_PLAYWRIGHT` | `true` (opencode y agy: `false`) | Componentes de la imagen. Elígelos con `./setup.sh components` |
 | `INSTALL_PLAYWRIGHT_BROWSERS` | `true` | Incluye las librerías de Chromium en la imagen y descarga el navegador a `~/.cache/ms-playwright` en el primer arranque (`ws-tools sync`) |
 | `INSTALL_HERDR` | `true` | Incluye [Herdr](https://herdr.dev) |
 | `INSTALL_DOPPLER` | `true` | Incluye la CLI de Doppler |
@@ -96,7 +96,7 @@ Fijos en `docker-compose.yml` (no van en `.env`): los logs de Docker de cada ser
   1) [x] Claude Code       agente de Anthropic (claude)
   2) [x] Pi                agente pi-coding-agent
   3) [ ] opencode          agente opencode (opencode-ai)
-  4) [x] Antigravity CLI   agente de Google (agy)
+  4) [ ] Antigravity CLI   agente de Google (agy, 285 MB; también se instala dentro del workspace)
   5) [x] Gentle AI         memoria y flujos para tus agentes (gentle-ai)
   6) [x] Herdr             sesiones de agentes persistentes (herdr)
   7) [x] Playwright        navegador para agentes (Chromium se descarga al arrancar, ~680 MB)
@@ -141,4 +141,4 @@ scripts/update-pins.sh latest              # fija la última estable de todas, s
 
 Si un paquete npm aparece como `deprecated` en `check` (y `latest`/`set latest` se niegan a fijarlo), lo más probable es que cambió de nombre: el paquete viejo deja de publicar y su "última versión" se congela. Pasó con Pi (`@mariozechner/pi-coding-agent` → `@earendil-works/pi-coding-agent`). Actualiza el nombre en `tool_spec` de `scripts/update-pins.sh` y en el `Dockerfile`.
 
-Después revisa el cambio con `git diff` y abre un PR: el CI construye la imagen y comprueba que las herramientas funcionan. Solo `agy` flota a propósito: siempre instala la última al construir, porque Google no publica un listado de versiones ni URLs predecibles (su bucket no se puede listar y cada build lleva un id impredecible). `./setup.sh update` la renueva.
+Después revisa el cambio con `git diff` y abre un PR: el CI construye la imagen y comprueba que las herramientas funcionan. Solo `agy` (opcional, `INSTALL_AGY`) flota a propósito: siempre instala la última al construir, porque Google no publica un listado de versiones ni URLs predecibles (su bucket no se puede listar y cada build lleva un id impredecible). `./setup.sh update` la renueva.
