@@ -61,7 +61,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
    && for ext in ${PG_EXTENSIONS}; do pkgs+=("postgresql-${PG_MAJOR}-${ext}"); done; \
     fi \
  && if [[ "${INSTALL_MSSQL_TOOLS}" == "true" ]]; then \
-      curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg \
+      curl -fsSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg \
    && echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/debian/13/prod trixie main" \
         > /etc/apt/sources.list.d/microsoft.list \
    && pkgs+=(mssql-tools18 unixodbc-dev); \

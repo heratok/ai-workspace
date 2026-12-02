@@ -198,6 +198,13 @@ t_dependabot_ignores_debian_major_bumps() {   # un salto mayor de debian cambia 
   grep -q '^[[:space:]]*#.*debian-13-migration' "$DEPENDABOT" && ok || nok "la regla debe apuntar a odd/tasks/debian-13-migration.md en un comentario"
 }
 
+# Found by the daily latest build: packages.microsoft.com/debian/13 is signed with the 2025 key (EE4D7792F748182B);
+# with the old microsoft.asc apt refuses the repo ("not signed") and INSTALL_MSSQL_TOOLS=true cannot build.
+t_mssql_repo_uses_the_key_that_signs_debian_13() {
+  grep -q 'packages.microsoft.com/keys/microsoft-2025.asc' "$DOCKERFILE" && ok || nok "el repo de Debian 13 de Microsoft se firma con microsoft-2025.asc"
+  ! grep -q 'packages.microsoft.com/keys/microsoft.asc' "$DOCKERFILE" && ok || nok "microsoft.asc ya no firma el repo de Debian 13"
+}
+
 t_base_image_and_apt_repos_are_debian_13() {   # trixie: los repos externos deben apuntar a la misma versión que la base
   grep -qx 'FROM debian:13-slim' "$DOCKERFILE" && ok || nok "la imagen base debe ser debian:13-slim"
   grep -q 'apt.postgresql.org/pub/repos/apt trixie-pgdg main' "$DOCKERFILE" && ok || nok "PGDG debe usar trixie-pgdg"
@@ -228,7 +235,7 @@ t_playwright_browsers_are_not_baked_into_the_image() {
 for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before_their_first_run t_npm_packages_are_installed_with_explicit_versions \
          t_playwright_browsers_are_not_baked_into_the_image \
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
-         t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
+         t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_mssql_repo_uses_the_key_that_signs_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
   run "$t"
 done
 
