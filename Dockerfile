@@ -283,7 +283,8 @@ RUN yn() { [[ "$1" == "true" ]] && echo sí || echo no; } \
       echo "- sqlcmd (SQL Server tools): $(yn "${INSTALL_MSSQL_TOOLS}")"; \
     } >> /etc/ai-workspace/AGENTS.md
 
-# Versiones fijadas que contiene esta imagen: "./setup.sh tools" las lee para mostrar lo que hay REALMENTE instalado.
+# Versiones fijadas que contiene esta imagen: "./setup.sh tools" las lee. Para claude-code, pi y opencode es la versión
+# fijada en tools.lock; la instalada está en ~/.npm-global (puede ser más nueva: "ws-tools status").
 # (UV_VERSION se declara antes del primer FROM; aquí se vuelve a declarar para verla en esta etapa.)
 ARG UV_VERSION
 LABEL org.ai-workspace.versions="claude-code=${CLAUDE_CODE_VERSION},pi=${PI_VERSION},opencode=${OPENCODE_VERSION},pnpm=${PNPM_VERSION},playwright=${PLAYWRIGHT_VERSION},playwright-cli=${PLAYWRIGHT_CLI_VERSION},playwright-mcp=${PLAYWRIGHT_MCP_VERSION},uv=${UV_VERSION},mise=${MISE_VERSION},herdr=${HERDR_VERSION},gentle-ai=${GENTLE_AI_VERSION},doppler=${DOPPLER_VERSION}"

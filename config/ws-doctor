@@ -44,12 +44,13 @@ check devdb   devdb help
 check rg      rg --version
 check fd      fd --version
 
-# CLI de agente (tools.lock): fijada pero sin instalar todavía -> la instala "ws-tools sync" (no es error de imagen)
+# CLI de agente (tools.lock): fijada pero sin instalar todavía -> la instala "ws-tools sync" en segundo plano al
+# arrancar. Es un aviso, no un fallo: "setup.sh install" corre ws-doctor mientras esa descarga sigue en curso.
 agent() {
   local name="$1"; shift
   if command -v "$1" >/dev/null; then check "$name" "$@"
   elif grep -q "^$1|" /etc/ai-workspace/tools.lock 2>/dev/null; then
-    fail "$name" "pendiente: se instala al arrancar; ejecuta 'ws-tools sync' (log: ~/.config/ai-workspace/tools-sync.log)"
+    printf '  \e[33m!\e[0m %-14s %s\n' "$name" "pendiente: se instala en segundo plano al arrancar (ws-tools status; log: ~/.config/ai-workspace/tools-sync.log)"
   else printf '  - %-14s no incluido (./setup.sh components)\n' "$name"; fi
 }
 

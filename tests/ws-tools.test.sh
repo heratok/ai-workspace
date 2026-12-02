@@ -34,6 +34,7 @@ pkg="${spec%@*}"; ver="${spec##*@}"
 [[ "$ver" == latest ]] && ver=9.9.9
 mkdir -p "$prefix/lib/node_modules/$pkg"
 printf '{"name":"%s","version":"%s"}\n' "$pkg" "$ver" > "$prefix/lib/node_modules/$pkg/package.json"
+launcher "$prefix" "$pkg"
 EOF
 chmod +x "$TMP/npm"
 
@@ -46,9 +47,13 @@ sandbox() {
   mkdir -p "$HOME"; : > "$CALLS"
   { echo "# bin|paquete|versión"; printf '%s\n' "$@"; } > "$AIWS_TOOLS_LOCK"
 }
+# launcher <prefijo> <paquete>: el ejecutable que npm deja en <prefijo>/bin (nombre de la CLI según el lock)
+launcher() { local b; b="$(awk -F'|' -v p="$2" '$2 == p { print $1 }' "$AIWS_TOOLS_LOCK")"; [[ -n "$b" ]] || return 0; mkdir -p "$1/bin"; : > "$1/bin/$b"; }
+export -f launcher
 # installed <paquete> <versión>: simula una instalación previa (de la imagen anterior o del usuario)
 installed() {
   mkdir -p "$NPM_CONFIG_PREFIX/lib/node_modules/$1"
+  launcher "$NPM_CONFIG_PREFIX" "$1"
   printf '{"version":"%s"}\n' "$2" > "$NPM_CONFIG_PREFIX/lib/node_modules/$1/package.json"
 }
 version_of() { sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$NPM_CONFIG_PREFIX/lib/node_modules/$1/package.json"; }
@@ -96,6 +101,22 @@ t_newer_user_version_is_kept() {   # "pi update" / "claude update" del usuario n
   assert_ok "sync" ws_tools sync
   assert_eq "pi se conserva" 1.10.0 "$(version_of @earendil-works/pi-coding-agent)"
   assert_eq "solo la prerelease anterior se actualiza" "@anthropic-ai/claude-code@2.1.296" "$(cat "$CALLS")"
+}
+
+t_newer_prerelease_pin_upgrades_older_prerelease() {   # 1.6.0-rc.1 < 1.6.0-rc.2 < 1.6.0
+  sandbox prerelease "pi|@earendil-works/pi-coding-agent|1.6.0-rc.2"
+  installed @earendil-works/pi-coding-agent 1.6.0-rc.1
+  assert_ok "sync" ws_tools sync
+  assert_eq "versión" 1.6.0-rc.2 "$(version_of @earendil-works/pi-coding-agent)"
+}
+
+t_missing_launcher_is_reinstalled() {   # el paquete está pero ~/.npm-global/bin/<cli> se borró
+  sandbox launcher "claude|@anthropic-ai/claude-code|2.1.296"
+  installed @anthropic-ai/claude-code 2.1.296
+  rm -f "$NPM_CONFIG_PREFIX/bin/claude"
+  assert_has "status la marca rota" "$(ws_tools status)" "rota"
+  assert_ok "sync" ws_tools sync
+  assert_eq "reinstala" "@anthropic-ai/claude-code@2.1.296" "$(cat "$CALLS")"
 }
 
 t_broken_install_is_reinstalled() {   # una instalación cortada (sin package.json legible) no se queda rota para siempre
@@ -152,6 +173,7 @@ t_concurrent_sync_waits_for_the_lock() {   # el sync del arranque y uno manual n
 
 for t in t_rejects_unknown_action t_missing_lock_is_a_no_op t_installs_missing_tools_at_the_pinned_version \
          t_up_to_date_tools_are_not_reinstalled t_older_tools_are_upgraded_to_the_pin t_newer_user_version_is_kept \
+         t_newer_prerelease_pin_upgrades_older_prerelease t_missing_launcher_is_reinstalled \
          t_broken_install_is_reinstalled t_latest_pin_only_installs_when_missing t_one_failure_does_not_stop_the_others \
          t_rejects_malformed_lock_lines t_status_lists_each_tool_state t_concurrent_sync_waits_for_the_lock; do
   run "$t"
