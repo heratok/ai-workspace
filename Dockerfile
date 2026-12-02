@@ -107,7 +107,7 @@ RUN curl -fsSL https://mise.run | MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH
 # ---------------------------------------------------------------------------
 # 4. CLIs globales de npm horneadas en la imagen (/usr/local): pnpm, Playwright y las extra del equipo.
 #    pnpm va siempre y fijado (corepack solo activa yarn: su shim de pnpm chocaría con este y descargaría al usarlo)
-#    Playwright se queda aquí: sus navegadores (paso 5) dependen de la revisión de playwright-core que trae cada paquete.
+#    Playwright se queda aquí: sus navegadores (paso 6) dependen de la revisión de playwright-core que trae cada paquete.
 # ---------------------------------------------------------------------------
 # --- Componentes (se eligen con "./setup.sh components"; true/false) ---
 ARG INSTALL_PLAYWRIGHT=true
@@ -125,13 +125,26 @@ RUN pkgs=("pnpm@${PNPM_VERSION:-latest}") \
  && npm cache clean --force
 
 # ---------------------------------------------------------------------------
-# 5. Chromium de Playwright + sus librerías (reemplaza la lista manual de libs)
+# 5. Usuario sin privilegios (antes de los navegadores: el paso 6 les da dueño en su misma capa)
+# ---------------------------------------------------------------------------
+ARG USERNAME=ai
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN groupadd -g "${USER_GID}" "${USERNAME}" \
+ && useradd -m -u "${USER_UID}" -g "${USER_GID}" -s /usr/bin/zsh "${USERNAME}" \
+ && mkdir -p /workspace /run/sshd /etc/ssh/host_keys /etc/ai-workspace \
+ && chown "${USERNAME}:${USERNAME}" /workspace
+
+# ---------------------------------------------------------------------------
+# 6. Chromium de Playwright + sus librerías (reemplaza la lista manual de libs)
 # ---------------------------------------------------------------------------
 # Solo el navegador que usa cada herramienta (medido; antes se bajaban los dos de cada revisión, ~1,4 GB):
 # - playwright (librería): en headless usa el chromium-headless-shell (~270 MB), no el Chromium completo.
 # - playwright-cli y playwright-mcp: traen su propio playwright-core (otra revisión) y usan el Chromium
 #   completo (~400 MB), nunca el headless-shell. Si sus revisiones coinciden, no se duplica.
 # Un proyecto con su propio @playwright/test descarga lo suyo con "npx playwright install chromium".
+# El chown va en este mismo RUN: hecho en otra capa, Docker copia cada archivo y los navegadores (~680 MB)
+# quedan guardados dos veces en la imagen.
 ARG INSTALL_PLAYWRIGHT_BROWSERS=true
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -142,19 +155,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
    && find /usr/local/lib/node_modules/@playwright -path '*/playwright-core/cli.js' -print0 \
       | xargs -0 -r -I{} node {} install --no-shell chromium; \
     fi \
- && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}"
-
-# ---------------------------------------------------------------------------
-# 6. Usuario sin privilegios
-# ---------------------------------------------------------------------------
-ARG USERNAME=ai
-ARG USER_UID=1000
-ARG USER_GID=1000
-RUN groupadd -g "${USER_GID}" "${USERNAME}" \
- && useradd -m -u "${USER_UID}" -g "${USER_GID}" -s /usr/bin/zsh "${USERNAME}" \
- && mkdir -p /workspace /run/sshd /etc/ssh/host_keys /etc/ai-workspace \
- && chown "${USERNAME}:${USERNAME}" /workspace \
- && chown -R "${USERNAME}:${USERNAME}" /opt/ms-playwright
+ && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" \
+ && chown -R "${USERNAME}:${USERNAME}" "${PLAYWRIGHT_BROWSERS_PATH}"
 
 # ---------------------------------------------------------------------------
 # 7. Binarios de releases fijadas, verificados con su checksum (sin ejecutar instaladores en vivo).

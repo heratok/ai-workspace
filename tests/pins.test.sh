@@ -216,7 +216,21 @@ t_playwright_installs_only_the_browser_each_tool_uses() {   # medido: cli/mcp us
   ! grep -q 'playwright install --with-deps chromium' "$DOCKERFILE" && ok || nok "no debe quedar 'install --with-deps chromium' (baja los dos navegadores)"
 }
 
+# Docker copies every file whose owner changes into the new layer: a chown in a later RUN stores the browsers twice
+# (measured: ~680 MB duplicated). The browsers must get their owner in the same RUN that downloads them.
+t_playwright_browsers_are_chowned_in_the_layer_that_downloads_them() {
+  local blocks
+  blocks="$(awk '/^RUN /{b=""; inrun=1} inrun{b=b $0 "\n"} inrun && !/\\$/{print b "\x1e"; inrun=0}' "$DOCKERFILE")"
+  local install chown_runs
+  install="$(awk -v RS='\x1e' '/playwright install --only-shell/' <<< "$blocks")"
+  chown_runs="$(awk -v RS='\x1e' '/chown -R[^&]*(ms-playwright|PLAYWRIGHT_BROWSERS_PATH)/' <<< "$blocks")"
+  [[ -n "$install" ]] || { nok "no se encontró el RUN que instala los navegadores"; return; }
+  grep -qE 'chown -R[^&]*PLAYWRIGHT_BROWSERS_PATH' <<< "$install" && ok || nok "el RUN que baja los navegadores debe darles dueño (chown -R) en la misma capa"
+  [[ "$chown_runs" == "$install" ]] && ok || nok "ningún otro RUN debe hacer chown -R de los navegadores (duplica ~680 MB): $chown_runs"
+}
+
 for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before_their_first_run t_npm_packages_are_installed_with_explicit_versions \
+         t_playwright_browsers_are_chowned_in_the_layer_that_downloads_them \
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
          t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
   run "$t"
