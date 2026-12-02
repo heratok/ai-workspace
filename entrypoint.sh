@@ -109,6 +109,22 @@ for tool in "${SELF_UPDATING_TOOLS[@]}"; do
   ' _ "$tool" || log "AVISO: no se pudo dejar la copia de usuario de $tool"
 done
 
+# 4c. CLIs de agentes (Claude Code, Pi, opencode): la imagen solo trae su versión fijada (tools.lock) y
+#     "ws-tools sync" las instala como "ai" en ~/.npm-global. En segundo plano: sshd no espera la descarga y,
+#     sin red, el contenedor arranca igual (reintenta en el próximo arranque o con "ws-tools sync").
+#     Entorno limpio y límite de 15 min; el detalle queda en ~/.config/ai-workspace/tools-sync.log.
+#     Las variables de proxy y de CA del contenedor (red corporativa) sí pasan: sin ellas npm no llega al registro.
+if [[ -s /etc/ai-workspace/tools.lock && -x /usr/local/bin/ws-tools ]]; then
+  log "Instalando las CLIs de agentes en segundo plano (ws-tools sync)"
+  net_env=()
+  for var in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy NODE_EXTRA_CA_CERTS; do
+    [[ -n "${!var:-}" ]] && net_env+=("$var=${!var}")
+  done
+  timeout -k 10 900 runuser -u "$USERNAME" -- env -i HOME="$HOME_DIR" USER="$USERNAME" LOGNAME="$USERNAME" \
+    PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 NPM_CONFIG_PREFIX="$HOME_DIR/.npm-global" "${net_env[@]}" \
+    /usr/local/bin/ws-tools sync >/dev/null 2>&1 &
+fi
+
 # 4b. Sembrar la guía para agentes en /workspace (solo si no existen; nunca pisa archivos del usuario)
 bash /etc/ai-workspace/seed-guide.sh || log "AVISO: no se pudo sembrar la guía de agentes"
 

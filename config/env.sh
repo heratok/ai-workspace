@@ -16,7 +16,7 @@ export NPM_CONFIG_PREFIX="$HOME/.npm-global"     # npm install -g  -> ~/.npm-glo
 export UV_TOOL_BIN_DIR="$HOME/.local/bin"         # uv tool install -> ~/.local/bin
 export PIP_REQUIRE_VIRTUALENV=true                # evita pip install "global"
 export MISE_DATA_DIR="$HOME/.local/share/mise"    # mise use node@22 / python@3.12 ...
-# "pi update": la imagen trae Pi en /usr/local (root); se actualiza en ~/.npm-global, que va primero en el PATH
+# "pi update": Pi vive en ~/.npm-global (lo instala "ws-tools sync" al arrancar); se actualiza ahí, sin root
 export PI_SELF_UPDATE_COMMAND="${PI_SELF_UPDATE_COMMAND:-npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest}"
 
 # Bases de datos locales del workspace (devdb). psql se conecta sin parámetros.

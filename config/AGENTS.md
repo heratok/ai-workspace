@@ -16,6 +16,7 @@ Estás en un contenedor Linux (Debian 13) como el usuario `ai`. No tienes root n
 | Autenticar GitHub | `gh auth login` |
 | Navegador headless | `playwright-cli open https://example.com` |
 | Diagnóstico del entorno | `ws-doctor` |
+| Claude Code, Pi u opencode no aparecen | `ws-tools sync` (las instala en `~/.npm-global`; estado: `ws-tools status`) |
 
 Los instaladores `curl | sh` que escriben en el home funcionan (opencode, bun, rustup). Los que piden `sudo` o escriben en `/usr/local` fallan: usa `mise`, `npm` o `uv`.
 
