@@ -40,7 +40,7 @@ Si cambias una variable de la imagen (`NODE_*`, `NPM_*`, `INSTALL_*`, `PG_*`, `U
 | `NODE_MAJOR` | `24` | Versión mayor de Node.js |
 | `NODE_VERSION` | *(vacía = última del major)* | Versión exacta de Node (p. ej. `24.11.1`) para builds reproducibles |
 | `INSTALL_CLAUDE` / `INSTALL_PI` / `INSTALL_OPENCODE` / `INSTALL_AGY` / `INSTALL_GENTLE_AI` / `INSTALL_PLAYWRIGHT` | `true` (opencode: `false`) | Componentes de la imagen. Elígelos con `./setup.sh components` |
-| `INSTALL_PLAYWRIGHT_BROWSERS` | `true` | Incluye Chromium y sus librerías en la imagen |
+| `INSTALL_PLAYWRIGHT_BROWSERS` | `true` | Incluye las librerías de Chromium en la imagen y descarga el navegador a `~/.cache/ms-playwright` en el primer arranque (`ws-tools sync`) |
 | `INSTALL_HERDR` | `true` | Incluye [Herdr](https://herdr.dev) |
 | `INSTALL_DOPPLER` | `true` | Incluye la CLI de Doppler |
 | `NPM_EXTRA_PACKAGES` | *(vacía)* | CLIs npm adicionales para todo el equipo, separadas por espacio (p. ej. `@openai/codex`) |
@@ -99,7 +99,7 @@ Fijos en `docker-compose.yml` (no van en `.env`): los logs de Docker de cada ser
   4) [x] Antigravity CLI   agente de Google (agy)
   5) [x] Gentle AI         memoria y flujos para tus agentes (gentle-ai)
   6) [x] Herdr             sesiones de agentes persistentes (herdr)
-  7) [x] Playwright        navegador para agentes + Chromium (~600 MB)
+  7) [x] Playwright        navegador para agentes (Chromium se descarga al arrancar, ~680 MB)
   8) [x] Doppler CLI       gestor de secretos (doppler)
   9) [ ] SQL Server tools  sqlcmd y bcp
   Escribe números para marcar/desmarcar (ej: 3 7), a=todos, n=ninguno, d=por defecto, Enter=guardar

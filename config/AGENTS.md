@@ -24,7 +24,7 @@ Los instaladores `curl | sh` que escriben en el home funcionan (opencode, bun, r
 
 - `sudo ...` y `apt install ...`: no hay root. Busca el equivalente en la tabla.
 - `pip install ...` fuera de un venv: bloqueado a propósito (`PIP_REQUIRE_VIRTUALENV=true`). Usa `uv venv`.
-- Google Chrome real: requiere root. Usa el Chromium incluido; `PLAYWRIGHT_MCP_BROWSER=chromium` ya está definido.
+- Google Chrome real: requiere root. Usa el Chromium del workspace (`ws-tools status` muestra si ya se descargó); `PLAYWRIGHT_MCP_BROWSER=chromium` ya está definido.
 - Un servidor de desarrollo que no se ve desde fuera: escucha en `0.0.0.0` (no solo `localhost`), por ejemplo en `:3000` o `:5173`.
 
 ## Persistencia

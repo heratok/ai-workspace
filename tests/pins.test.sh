@@ -209,14 +209,24 @@ t_base_image_and_apt_repos_are_debian_13() {   # trixie: los repos externos debe
 }
 
 t_playwright_installs_only_the_browser_each_tool_uses() {   # medido: cli/mcp usan el Chromium completo; la librería en headless, solo el headless-shell
-  grep -q 'playwright install --only-shell chromium' "$DOCKERFILE" && ok || nok "la librería playwright debe instalar solo el headless-shell (--only-shell)"
+  local ws="$ROOT/config/ws-tools"
+  grep -q 'install --only-shell "$b"' "$ws" && ok || nok "la librería playwright debe instalar solo el headless-shell (--only-shell)"
   grep -q 'playwright install-deps chromium' "$DOCKERFILE" && ok || nok "las librerías de sistema de Chromium deben instalarse aparte (install-deps)"
-  grep -q "find /usr/local/lib/node_modules/@playwright -path '\*/playwright-core/cli.js'" "$DOCKERFILE" && ok || nok "solo cli/mcp (@playwright/*) deben descargar el Chromium completo"
-  grep -q 'install --no-shell chromium' "$DOCKERFILE" && ok || nok "cli/mcp deben instalar Chromium sin headless-shell (--no-shell)"
-  ! grep -q 'playwright install --with-deps chromium' "$DOCKERFILE" && ok || nok "no debe quedar 'install --with-deps chromium' (baja los dos navegadores)"
+  grep -q "find \"\$NODE_MODULES/@playwright\" -path '\*/playwright-core/cli.js'" "$ws" && ok || nok "solo cli/mcp (@playwright/*) deben descargar el Chromium completo"
+  grep -q 'install --no-shell "$b"' "$ws" && ok || nok "cli/mcp deben instalar Chromium sin headless-shell (--no-shell)"
+  ! grep -q 'install --with-deps' "$DOCKERFILE" "$ws" && ok || nok "no debe quedar 'install --with-deps' (baja los dos navegadores)"
+}
+
+# The browsers (~680 MB) live in the user volume, not in the image: ws-tools downloads them at boot
+t_playwright_browsers_are_not_baked_into_the_image() {
+  ! grep -vE '^[[:space:]]*#' "$DOCKERFILE" | grep -qE 'install (--only-shell|--no-shell|chromium)' && ok || nok "el Dockerfile no debe descargar navegadores"
+  grep -q 'echo chromium > /etc/ai-workspace/browsers.lock' "$DOCKERFILE" && ok || nok "el Dockerfile debe dejar browsers.lock para ws-tools"
+  grep -q '^ENV PLAYWRIGHT_BROWSERS_PATH=/home/\${USERNAME}/.cache/ms-playwright' "$DOCKERFILE" && ok || nok "PLAYWRIGHT_BROWSERS_PATH debe apuntar al volumen del usuario"
+  ! grep -rq '/opt/ms-playwright' "$DOCKERFILE" "$ROOT/config" && ok || nok "no debe quedar /opt/ms-playwright"
 }
 
 for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before_their_first_run t_npm_packages_are_installed_with_explicit_versions \
+         t_playwright_browsers_are_not_baked_into_the_image \
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
          t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
   run "$t"
