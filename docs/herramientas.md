@@ -13,7 +13,7 @@ Todo esto queda instalado al construir la imagen; no hay que instalar nada a man
 | Compilación | `build-essential`, `pkg-config`, `make`, `libpq-dev` (para módulos nativos de npm y pip) |
 | Bases de datos | Clientes `psql`/`pg_dump` 17, `sqlite3`, `redis-cli`, `mariadb`/`mysql`. **Servidores bajo demanda sin root:** `devdb install postgres` y `devdb install redis`. `sqlcmd`/`bcp` opcionales |
 | Secretos | **Doppler CLI** (`doppler login`, `doppler run -- …`) |
-| Agentes / IA | Claude Code, Pi y opencode (opcional): se instalan en tu home al arrancar, ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode). En la imagen: **Antigravity CLI (agy)**, **Gentle AI**, **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**, con su Chromium incluido (no hace falta Google Chrome) |
+| Agentes / IA | Claude Code, Pi y opencode (opcional): se instalan en tu home al arrancar, ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode). En la imagen: **Antigravity CLI (agy)**, **Gentle AI**, **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**; su Chromium se descarga a tu home al arrancar (no hace falta Google Chrome) |
 | CLI | `zsh`, `fzf`, `rg`, `fd`, `bat`, `jq`, `tree`, `htop`, `tmux`, `vim`, `nano`, `direnv`, `shellcheck`, `mosh` |
 
 ```bash
@@ -222,7 +222,7 @@ doppler run -- npm run dev    # inyecta los secretos como variables de entorno
 ### Playwright para agentes
 
 ```bash
-playwright-cli open https://example.com     # navegador headless con Chromium incluido
+playwright-cli open https://example.com     # navegador headless con el Chromium del workspace
 playwright-cli snapshot                     # árbol de elementos para el agente
 playwright-cli click e12 && playwright-cli close
 claude mcp add playwright -- playwright-mcp # registrar el servidor MCP en Claude Code
@@ -230,4 +230,6 @@ claude mcp add playwright -- playwright-mcp # registrar el servidor MCP en Claud
 
 `PLAYWRIGHT_MCP_BROWSER=chromium` ya viene definido, así que no intenta usar Google Chrome, que necesitaría root.
 
-La imagen trae solo el navegador que usa cada herramienta: el Chromium completo para `playwright-cli` y `playwright-mcp`, y el `chromium-headless-shell` para la librería `playwright` en modo headless (lo normal en un servidor). Si necesitas el Chromium completo con la librería (por ejemplo, `channel: 'chromium'`), descárgalo con `playwright install --no-shell chromium`.
+La imagen trae las librerías de sistema de Chromium, pero no el navegador (~680 MB): `ws-tools sync` lo descarga a `~/.cache/ms-playwright` (volumen `ai_home`) en el primer arranque, en segundo plano, junto con las CLIs de agentes. Hasta que termine, Playwright no tiene navegador; `ws-tools status` muestra si ya está y `ws-tools sync` lo reintenta si falló (por ejemplo, sin red). Cuando se sube la versión de Playwright, el siguiente arranque baja la revisión nueva y Playwright borra la que ya no usa.
+
+Se descarga solo el navegador que usa cada herramienta: el Chromium completo para `playwright-cli` y `playwright-mcp`, y el `chromium-headless-shell` para la librería `playwright` en modo headless (lo normal en un servidor). Si necesitas el Chromium completo con la librería (por ejemplo, `channel: 'chromium'`), descárgalo con `playwright install --no-shell chromium`.

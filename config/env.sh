@@ -6,9 +6,9 @@ export LANG=en_US.UTF-8
 export LANGUAGE=en_US:en
 export LC_ALL=en_US.UTF-8
 
-# Navegadores de Playwright horneados en la imagen
-export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-# playwright-cli / playwright-mcp: usar el Chromium incluido (por defecto buscan Google Chrome)
+# Navegadores de Playwright: en el volumen del usuario ("ws-tools sync" los descarga al arrancar)
+export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+# playwright-cli / playwright-mcp: usar el Chromium del workspace (por defecto buscan Google Chrome)
 export PLAYWRIGHT_MCP_BROWSER="${PLAYWRIGHT_MCP_BROWSER:-chromium}"
 
 # Instalaciones de usuario SIN root (persisten en el volumen ai_home)

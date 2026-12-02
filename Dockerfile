@@ -136,27 +136,19 @@ RUN groupadd -g "${USER_GID}" "${USERNAME}" \
  && chown "${USERNAME}:${USERNAME}" /workspace
 
 # ---------------------------------------------------------------------------
-# 6. Chromium de Playwright + sus librerías (reemplaza la lista manual de libs)
+# 6. Librerías de sistema de Chromium (necesitan root). El navegador (~680 MB) no entra en la imagen:
+#    "ws-tools sync" lo descarga en el primer arranque a ~/.cache/ms-playwright (volumen del usuario).
 # ---------------------------------------------------------------------------
-# Solo el navegador que usa cada herramienta (medido; antes se bajaban los dos de cada revisión, ~1,4 GB):
-# - playwright (librería): en headless usa el chromium-headless-shell (~270 MB), no el Chromium completo.
-# - playwright-cli y playwright-mcp: traen su propio playwright-core (otra revisión) y usan el Chromium
-#   completo (~400 MB), nunca el headless-shell. Si sus revisiones coinciden, no se duplica.
+# browsers.lock le dice a ws-tools qué navegadores bajar; sin él (INSTALL_PLAYWRIGHT_BROWSERS=false) no baja nada.
 # Un proyecto con su propio @playwright/test descarga lo suyo con "npx playwright install chromium".
-# El chown va en este mismo RUN: hecho en otra capa, Docker copia cada archivo y los navegadores (~680 MB)
-# quedan guardados dos veces en la imagen.
 ARG INSTALL_PLAYWRIGHT_BROWSERS=true
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+ENV PLAYWRIGHT_BROWSERS_PATH=/home/${USERNAME}/.cache/ms-playwright
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [[ "${INSTALL_PLAYWRIGHT}" == "true" && "${INSTALL_PLAYWRIGHT_BROWSERS}" == "true" ]]; then \
       playwright install-deps chromium \
-   && playwright install --only-shell chromium \
-   && find /usr/local/lib/node_modules/@playwright -path '*/playwright-core/cli.js' -print0 \
-      | xargs -0 -r -I{} node {} install --no-shell chromium; \
-    fi \
- && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" \
- && chown -R "${USERNAME}:${USERNAME}" "${PLAYWRIGHT_BROWSERS_PATH}"
+   && echo chromium > /etc/ai-workspace/browsers.lock; \
+    fi
 
 # ---------------------------------------------------------------------------
 # 7. Binarios de releases fijadas, verificados con su checksum (sin ejecutar instaladores en vivo).

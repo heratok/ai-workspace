@@ -38,11 +38,29 @@ launcher "$prefix" "$pkg"
 EOF
 chmod +x "$TMP/npm"
 
+# Fake playwright / node: record the call and drop a browser directory where PLAYWRIGHT_BROWSERS_PATH points.
+# They fail when FAKE_PW_FAIL=1.
+cat > "$TMP/playwright" <<'EOF'
+#!/usr/bin/env bash
+echo "playwright $*" >> "$CALLS"
+[[ "${FAKE_PW_FAIL:-}" == 1 ]] && { echo "download failed" >&2; exit 1; }
+mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-1"
+EOF
+cat > "$TMP/node" <<'EOF'
+#!/usr/bin/env bash
+echo "node ${1#"$AIWS_NODE_MODULES"/} ${*:2}" >> "$CALLS"
+[[ "${FAKE_PW_FAIL:-}" == 1 ]] && exit 1
+mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium-1"
+EOF
+chmod +x "$TMP/playwright" "$TMP/node"
+
 # sandbox <nombre> <líneas del lock...>: home, prefijo, lock y log propios por prueba
 sandbox() {
   SB="$TMP/$1"; shift
   export HOME="$SB/home" NPM_CONFIG_PREFIX="$SB/home/.npm-global" AIWS_NPM="$TMP/npm"
   export AIWS_TOOLS_LOCK="$SB/tools.lock" CALLS="$SB/calls" AIWS_TOOLS_LOCK_WAIT=2
+  export AIWS_BROWSERS_LOCK="$SB/browsers.lock" AIWS_PLAYWRIGHT="$TMP/playwright" AIWS_NODE="$TMP/node" AIWS_NODE_MODULES="$SB/node_modules"
+  unset PLAYWRIGHT_BROWSERS_PATH
   LOG="$HOME/.config/ai-workspace/tools-sync.log"
   mkdir -p "$HOME"; : > "$CALLS"
   { echo "# bin|paquete|versión"; printf '%s\n' "$@"; } > "$AIWS_TOOLS_LOCK"
@@ -171,7 +189,62 @@ t_concurrent_sync_waits_for_the_lock() {   # el sync del arranque y uno manual n
   wait
 }
 
-for t in t_rejects_unknown_action t_missing_lock_is_a_no_op t_installs_missing_tools_at_the_pinned_version \
+# browsers <names...>: enable browser downloads and install the playwright-core of playwright-cli and playwright-mcp
+browsers() {
+  printf '%s\n' "$@" > "$AIWS_BROWSERS_LOCK"
+  local p; for p in cli mcp; do
+    mkdir -p "$AIWS_NODE_MODULES/@playwright/$p/node_modules/playwright-core"; : > "$AIWS_NODE_MODULES/@playwright/$p/node_modules/playwright-core/cli.js"
+  done
+}
+
+t_browsers_are_downloaded_to_the_user_cache() {   # Chromium lives in ~/.cache/ms-playwright (user volume), not in the image
+  sandbox browsers "pi|@earendil-works/pi-coding-agent|1.6.0"
+  browsers chromium
+  assert_ok "sync" ws_tools sync
+  assert_eq "llamadas" "@earendil-works/pi-coding-agent@1.6.0
+playwright install --only-shell chromium
+node @playwright/cli/node_modules/playwright-core/cli.js install --no-shell chromium
+node @playwright/mcp/node_modules/playwright-core/cli.js install --no-shell chromium" "$(cat "$CALLS")"
+  [[ -d "$HOME/.cache/ms-playwright/chromium_headless_shell-1" && -d "$HOME/.cache/ms-playwright/chromium-1" ]] && ok || nok "los navegadores no quedaron en ~/.cache/ms-playwright"
+  grep -q "navegadores: chromium listo" "$LOG" && ok || nok "el log no registra los navegadores"
+}
+
+t_without_browsers_lock_no_browser_is_downloaded() {   # INSTALL_PLAYWRIGHT_BROWSERS=false
+  sandbox nobrowsers "pi|@earendil-works/pi-coding-agent|1.6.0"
+  assert_ok "sync" ws_tools sync
+  assert_eq "solo npm" "@earendil-works/pi-coding-agent@1.6.0" "$(cat "$CALLS")"
+}
+
+t_browser_download_failure_is_logged() {   # sin red: se reintenta en el próximo arranque, las CLIs se instalan igual
+  sandbox pwfail "pi|@earendil-works/pi-coding-agent|1.6.0"
+  browsers chromium
+  FAKE_PW_FAIL=1 ws_tools sync >/dev/null 2>&1
+  assert_eq "sale con error" 1 "$?"
+  assert_eq "pi se instala igual" 1.6.0 "$(version_of @earendil-works/pi-coding-agent)"
+  grep -q "navegadores: falló la descarga de chromium" "$LOG" && ok || nok "el log no registra el fallo"
+}
+
+t_rejects_malformed_browser_names() {
+  sandbox pwbad
+  browsers "chromium --force" chromium
+  ws_tools sync >/dev/null 2>&1
+  assert_eq "sale con error" 1 "$?"
+  assert_eq "solo el nombre válido" 3 "$(grep -c ' chromium$' "$CALLS")"
+}
+
+t_status_lists_downloaded_browsers() {
+  sandbox pwstatus
+  browsers chromium
+  assert_has "faltan" "$(ws_tools status)" "navegadores: faltan (ws-tools sync)"
+  mkdir -p "$HOME/.cache/ms-playwright/__dirlock" "$HOME/.cache/ms-playwright/daemon" "$HOME/.cache/ms-playwright/b"
+  assert_has "el lock de Playwright y los directorios de playwright-cli no cuentan" "$(ws_tools status)" "navegadores: faltan (ws-tools sync)"
+  mkdir -p "$HOME/.cache/ms-playwright/chromium-1247"
+  assert_has "listos" "$(ws_tools status)" "navegadores: chromium-1247 "
+}
+
+for t in t_browsers_are_downloaded_to_the_user_cache t_without_browsers_lock_no_browser_is_downloaded \
+         t_browser_download_failure_is_logged t_rejects_malformed_browser_names t_status_lists_downloaded_browsers \
+         t_rejects_unknown_action t_missing_lock_is_a_no_op t_installs_missing_tools_at_the_pinned_version \
          t_up_to_date_tools_are_not_reinstalled t_older_tools_are_upgraded_to_the_pin t_newer_user_version_is_kept \
          t_newer_prerelease_pin_upgrades_older_prerelease t_missing_launcher_is_reinstalled \
          t_broken_install_is_reinstalled t_latest_pin_only_installs_when_missing t_one_failure_does_not_stop_the_others \

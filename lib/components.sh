@@ -11,7 +11,7 @@ COMPONENTS=(
   "INSTALL_AGY|Antigravity CLI|true|agente de Google (agy)"
   "INSTALL_GENTLE_AI|Gentle AI|true|memoria y flujos para tus agentes (gentle-ai)"
   "INSTALL_HERDR|Herdr|true|sesiones de agentes persistentes (herdr)"
-  "INSTALL_PLAYWRIGHT|Playwright|true|navegador para agentes: playwright, -cli, -mcp + Chromium (~600 MB)"
+  "INSTALL_PLAYWRIGHT|Playwright|true|navegador para agentes: playwright, -cli, -mcp (Chromium se descarga al arrancar, ~680 MB)"
   "INSTALL_DOPPLER|Doppler CLI|true|gestor de secretos (doppler)"
   "INSTALL_MSSQL_TOOLS|SQL Server tools|false|sqlcmd y bcp (mssql-tools18)"
 )

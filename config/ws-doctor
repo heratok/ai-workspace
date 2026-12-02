@@ -76,10 +76,14 @@ fi
 
 if command -v playwright >/dev/null; then
 echo "Playwright:"
-if ls -d "${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"/chromium* >/dev/null 2>&1; then
-  ok chromium "$(for d in "${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"/chromium*; do printf "%s " "${d##*/}"; done)"
+BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+if ls -d "$BROWSERS"/chromium* >/dev/null 2>&1; then
+  ok chromium "$(for d in "$BROWSERS"/chromium*; do printf "%s " "${d##*/}"; done)"
+elif grep -qx chromium /etc/ai-workspace/browsers.lock 2>/dev/null; then
+  # Same as the agent CLIs: downloaded in the background at boot; "setup.sh install" runs ws-doctor meanwhile
+  printf '  \e[33m!\e[0m %-14s %s\n' chromium "pendiente: se descarga en segundo plano al arrancar (ws-tools status; log: ~/.config/ai-workspace/tools-sync.log)"
 else
-  fail chromium "no encontrado en ${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"
+  printf '  - %-14s %s\n' chromium "sin descargar (INSTALL_PLAYWRIGHT_BROWSERS=false): npx playwright install chromium"
 fi
 fi
 

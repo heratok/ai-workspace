@@ -16,6 +16,13 @@ PREFIX="${NPM_CONFIG_PREFIX:-$HOME/.npm-global}"
 LOG="${AIWS_TOOLS_LOG:-$HOME/.config/ai-workspace/tools-sync.log}"
 NPM="${AIWS_NPM:-npm}"
 LOCK_WAIT="${AIWS_TOOLS_LOCK_WAIT:-900}"
+# Playwright browsers: the image only carries their system libraries; ws-tools downloads them to the user volume.
+# browsers.lock lists the browsers to download (one per line); it only exists with INSTALL_PLAYWRIGHT_BROWSERS=true.
+BROWSERS_LOCK="${AIWS_BROWSERS_LOCK:-/etc/ai-workspace/browsers.lock}"
+PLAYWRIGHT="${AIWS_PLAYWRIGHT:-playwright}"
+NODE="${AIWS_NODE:-node}"
+NODE_MODULES="${AIWS_NODE_MODULES:-/usr/local/lib/node_modules}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 
 usage() { echo "Uso: ws-tools sync | status" >&2; exit 2; }
 
@@ -72,6 +79,22 @@ state() {   # state VERSIÓN_FIJADA VERSIÓN_INSTALADA
   fi
 }
 
+# Browser names from browsers.lock; an invalid name goes to stderr and makes it return 1 (never reaches playwright)
+browser_names() {
+  local b rc=0
+  [[ -r "$BROWSERS_LOCK" ]] || return 0
+  while read -r b; do
+    [[ -z "$b" || "$b" == \#* ]] && continue
+    if [[ "$b" =~ ^[a-z][a-z0-9-]*$ ]]; then echo "$b"; else echo "nombre de navegador inválido en $BROWSERS_LOCK: $b" >&2; rc=1; fi
+  done < "$BROWSERS_LOCK"
+  return "$rc"
+}
+
+# Downloaded browser directories (chromium-1247 chromium_headless_shell-1248 ...)
+browser_dirs() {   # only <name>-<revision>: skips __dirlock (download running) and playwright-cli's b/ and daemon/
+  local d n; for d in "$PLAYWRIGHT_BROWSERS_PATH"/*/; do n="$(basename "$d")"; [[ -d "$d" && "$n" =~ ^[a-z][a-z_]*-[0-9]+$ ]] && printf '%s ' "$n"; done
+}
+
 say() { local line; line="$(date '+%F %T') $*"; echo "$line"; echo "$line" >> "$LOG" 2>/dev/null || true; }
 
 sync_tools() {
@@ -85,7 +108,7 @@ sync_tools() {
   list="$(entries 2>"$errs")" || rc=1
   while read -r line; do say "$line"; done < "$errs"
   rm -f "$errs"
-  [[ -n "$list" ]] || return "$rc"
+  [[ -n "$list" ]] || { sync_browsers || rc=1; return "$rc"; }
   while read -r bin pkg want; do
     cur="$(installed_version "$pkg" "$bin")"
     st="$(state "$want" "$cur")"
@@ -100,6 +123,30 @@ sync_tools() {
       rc=1
     fi
   done <<< "$list"
+  sync_browsers || rc=1
+  return "$rc"
+}
+
+# Each tool downloads what it uses (measured): the playwright library only the headless-shell; playwright-cli and
+# playwright-mcp bring their own playwright-core and use the full Chromium. Playwright skips what is already
+# there and removes revisions no installed package uses any more.
+sync_browsers() {
+  local names b cli rc=0 errs line
+  errs="$(mktemp)"
+  names="$(browser_names 2>"$errs")" || rc=1
+  while read -r line; do say "$line"; done < "$errs"
+  rm -f "$errs"
+  [[ -n "$names" ]] || return "$rc"
+  mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+  while read -r b; do
+    local ok=1
+    "$PLAYWRIGHT" install --only-shell "$b" >>"$LOG" 2>&1 || ok=0
+    while read -r cli; do
+      "$NODE" "$cli" install --no-shell "$b" >>"$LOG" 2>&1 || ok=0
+    done < <(find "$NODE_MODULES/@playwright" -path '*/playwright-core/cli.js' 2>/dev/null | sort)
+    if (( ok )); then say "navegadores: $b listo en $PLAYWRIGHT_BROWSERS_PATH ($(browser_dirs))"
+    else say "navegadores: falló la descarga de $b (se reintenta en el próximo arranque o con: ws-tools sync)"; rc=1; fi
+  done <<< "$names"
   return "$rc"
 }
 
@@ -114,6 +161,10 @@ status_tools() {
     [[ "$st" == falta || "$st" == rota || "$st" == vieja ]] && st="$st (ws-tools sync)"
     printf '%-10s %-12s %-12s %s\n' "$bin" "$want" "${cur:--}" "$st"
   done < <(entries)
+  if [[ -n "$(browser_names 2>/dev/null)" ]]; then
+    local dirs; dirs="$(browser_dirs)"
+    echo "navegadores: ${dirs:-faltan (ws-tools sync)} en $PLAYWRIGHT_BROWSERS_PATH"
+  fi
 }
 
 case "${1:-}" in
