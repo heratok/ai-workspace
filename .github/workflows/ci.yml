@@ -54,6 +54,9 @@ jobs:
       - name: Pruebas de ws-tools (CLIs de agentes en el volumen del usuario)
         timeout-minutes: 5
         run: bash tests/ws-tools.test.sh
+      - name: Pruebas del smoke diario con las últimas versiones (workflow latest)
+        timeout-minutes: 5
+        run: bash tests/smoke.test.sh
       - name: Pruebas de restauración de respaldos
         timeout-minutes: 5
         run: bash tests/restore.test.sh
