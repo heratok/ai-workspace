@@ -13,7 +13,7 @@ Todo esto queda instalado al construir la imagen; no hay que instalar nada a man
 | Compilación | `build-essential`, `pkg-config`, `make`, `libpq-dev` (para módulos nativos de npm y pip) |
 | Bases de datos | Clientes `psql`/`pg_dump` 17, `sqlite3`, `redis-cli`, `mariadb`/`mysql`. **Servidores bajo demanda sin root:** `devdb install postgres` y `devdb install redis`. `sqlcmd`/`bcp` opcionales |
 | Secretos | **Doppler CLI** (`doppler login`, `doppler run -- …`) |
-| Agentes / IA | Claude Code, Pi y opencode (opcional): se instalan en tu home al arrancar, ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode). En la imagen: **Antigravity CLI (agy)**, **Gentle AI**, **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**; su Chromium se descarga a tu home al arrancar (no hace falta Google Chrome) |
+| Agentes / IA | Claude Code, Pi y opencode (opcional): se instalan en tu home al arrancar, ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode). En la imagen: **Gentle AI**, **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**; su Chromium se descarga a tu home al arrancar (no hace falta Google Chrome). **Antigravity CLI (agy)**: opcional, ver [abajo](#gentle-ai-y-antigravity-cli-agy) |
 | CLI | `zsh`, `fzf`, `rg`, `fd`, `bat`, `jq`, `tree`, `htop`, `tmux`, `vim`, `nano`, `direnv`, `shellcheck`, `mosh` |
 
 ```bash
@@ -162,6 +162,7 @@ agy                # Antigravity CLI. La primera vez muestra una URL: ábrela en
 - Gentle AI se instala desde el binario de la versión fijada (`GENTLE_AI_VERSION`), verificado con el `checksums.txt` de su release. `gentle-ai upgrade` lo actualiza sin root (ver abajo).
 - Gentle AI escribe su configuración en tu home (`~/.claude`, configuración de opencode, etc.), dentro del volumen `ai_home`.
 - **Gentle-Shell: usa "On my existing Pi", no "Separate install".** "Separate install" aísla cada proceso en una unidad transitoria de systemd del usuario (`systemd-run --user`), y el contenedor no tiene systemd (PID 1 es `docker-init`, sin `/run/user/UID`). Por eso falla con `the delegated unit launch probe failed: set XDG_RUNTIME_DIR …`. Exportar `XDG_RUNTIME_DIR` no lo arregla. Elige **On my existing Pi** (reutiliza el Pi del workspace) o instala por CLI con `gentle-ai install --agent pi`. CodeGraph solo está disponible con "Separate install", así que en el workspace queda apagado. `ws-doctor` lo informa en la sección "Gentle AI (Gentle-Shell)".
+- **Instalar agy:** no viene en la imagen por defecto (pesa 285 MB y es el único componente sin versión fijada). Instálalo dentro del workspace, sin root, con `curl -fsSL https://antigravity.google/cli/install.sh | bash`: queda en `~/.local/bin` (volumen `ai_home`), así que sobrevive a los `update`. Vuelve a correr ese comando para actualizarlo. Para incluirlo en la imagen de todos, márcalo en `./setup.sh components` (`INSTALL_AGY=true`); en ese caso la imagen se construye en el servidor en vez de bajar la publicada.
 - **agy en un servidor sin navegador:** también puedes hacer login en tu PC y copiar `~/.gemini/antigravity-cli/antigravity-oauth-token` a la misma ruta dentro del workspace.
 
 ### Herramientas que se actualizan solas

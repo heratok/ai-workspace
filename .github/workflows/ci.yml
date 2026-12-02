@@ -224,7 +224,7 @@ jobs:
         run: |
           docker run --rm --entrypoint zsh ai-workspace:ci -lc '
             set -e
-            for c in node npm pnpm git gh psql uv mise devdb ws-doctor ws-tools playwright playwright-cli playwright-mcp herdr doppler gentle-ai agy; do
+            for c in node npm pnpm git gh psql uv mise devdb ws-doctor ws-tools playwright playwright-cli playwright-mcp herdr doppler gentle-ai; do
               command -v "$c" >/dev/null || { echo "FALTA: $c"; exit 1; }
               echo "ok $c"
             done'
@@ -239,6 +239,16 @@ jobs:
               "$c" --version >/dev/null || { echo "FALLA: $c --version"; exit 1; }
               echo "ok $c ($(command -v $c))"
             done'
+      # agy is off by default (INSTALL_AGY=false): check the documented in-workspace install, without root
+      - name: 'Instalar agy dentro del workspace como "ai" (camino documentado)'
+        timeout-minutes: 10
+        run: |
+          docker run --rm --user ai --entrypoint zsh ai-workspace:ci -lc '
+            set -e
+            ! command -v agy >/dev/null || { echo "agy no debe venir en la imagen por defecto"; exit 1; }
+            curl -fsSL https://antigravity.google/cli/install.sh | bash >/dev/null
+            test "$(command -v agy)" = "$HOME/.local/bin/agy" || { echo "agy no quedó en ~/.local/bin: $(command -v agy)"; exit 1; }
+            echo "ok agy ($(command -v agy))"'
       - name: Verificar la guía para agentes dentro de la imagen
         timeout-minutes: 5
         run: |

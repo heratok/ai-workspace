@@ -14,7 +14,7 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 | `install` | Instala o reinstala todo. Con `--alias NOMBRE` crea una instancia aislada (lo normal es usar `install.sh`). También acepta `--authkey`, `--pubkey`, `--mem`, `--cpus` y `--foreground` |
 | `progress` | Ver en vivo el progreso (o el resultado) de la última instalación o actualización, por ejemplo tras reconectar |
 | `upgrade` | **Descarga lo último de GitHub**, migra y reconstruye (ver [Actualizar](#actualizar-a-la-última-versión)) |
-| `update` | Reconstruye la imagen sin caché **con las versiones fijadas** (las de tu `.env` o, si no hay, las del repo). `agy` siempre trae la última. Para versiones nuevas de las herramientas, usa `tools` |
+| `update` | Reconstruye la imagen sin caché **con las versiones fijadas** (las de tu `.env` o, si no hay, las del repo). Si incluiste `agy` en la imagen, trae su última versión. Para versiones nuevas de las herramientas, usa `tools` |
 | `tools [--yes] [--reset]` | Busca versiones nuevas de las herramientas (npm y GitHub), muestra una tabla con lo que hay en la imagen, lo fijado y lo último, y te deja elegir cuáles aplicar: se guardan en el `.env` (nunca en los archivos del repo) y ofrece reconstruir. `--yes` aplica todo y reconstruye; `--reset` quita las versiones del `.env` y vuelve a las del repo. Al abrir el menú avisa si hay versiones nuevas (opción 11) |
 | `rollback [--yes]` | Vuelve a la versión anterior al último `upgrade` y reconstruye. Si tienes cambios locales en archivos del repo los guarda con `git stash` (pregunta antes, como `upgrade`; `--yes` no pregunta) |
 | `components` | Elige qué agentes y herramientas trae la imagen (y reconstruye) |
