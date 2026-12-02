@@ -69,6 +69,9 @@ jobs:
       - name: Pruebas de las migraciones (no borran datos ni contenedores en uso)
         timeout-minutes: 5
         run: bash tests/migrations.test.sh
+      - name: Pruebas de la migración de agy (opcional, se conserva para quien ya lo usaba)
+        timeout-minutes: 5
+        run: bash tests/migration-agy.test.sh
       - name: Pruebas de tools (buscar y aplicar versiones nuevas)
         timeout-minutes: 5
         run: bash tests/tools.test.sh
