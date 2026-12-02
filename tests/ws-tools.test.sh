@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Pruebas de config/ws-tools (instala las CLIs de agentes fijadas en tools.lock en ~/.npm-global).
+#
+#   bash tests/ws-tools.test.sh
+#
+# Sin Docker, sin red y sin root: un npm falso (AIWS_NPM) escribe el package.json que dejaría npm.
+# El arranque real (entrypoint.sh -> ws-tools sync como ai) está en tests/entrypoint.test.sh.
+# =============================================================================
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$ROOT/config/ws-tools"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+# shellcheck source=tests/helpers/asserts.sh
+source "$ROOT/tests/helpers/asserts.sh"
+
+# npm falso: "install -g ... --prefix P paquete@versión" -> P/lib/node_modules/paquete/package.json.
+# Anota cada paquete@versión en $CALLS; falla con el paquete de FAKE_NPM_FAIL.
+cat > "$TMP/npm" <<'EOF'
+#!/usr/bin/env bash
+prefix=""; spec=""
+while (( $# )); do
+  case "$1" in
+    --prefix) prefix="$2"; shift 2 ;;
+    -*|install) shift ;;
+    *) spec="$1"; shift ;;
+  esac
+done
+echo "$spec" >> "$CALLS"
+pkg="${spec%@*}"; ver="${spec##*@}"
+[[ "$pkg" == "${FAKE_NPM_FAIL:-}" ]] && { echo "npm ERR! network" >&2; exit 1; }
+[[ "$ver" == latest ]] && ver=9.9.9
+mkdir -p "$prefix/lib/node_modules/$pkg"
+printf '{"name":"%s","version":"%s"}\n' "$pkg" "$ver" > "$prefix/lib/node_modules/$pkg/package.json"
+EOF
+chmod +x "$TMP/npm"
+
+# sandbox <nombre> <líneas del lock...>: home, prefijo, lock y log propios por prueba
+sandbox() {
+  SB="$TMP/$1"; shift
+  export HOME="$SB/home" NPM_CONFIG_PREFIX="$SB/home/.npm-global" AIWS_NPM="$TMP/npm"
+  export AIWS_TOOLS_LOCK="$SB/tools.lock" CALLS="$SB/calls" AIWS_TOOLS_LOCK_WAIT=2
+  LOG="$HOME/.config/ai-workspace/tools-sync.log"
+  mkdir -p "$HOME"; : > "$CALLS"
+  { echo "# bin|paquete|versión"; printf '%s\n' "$@"; } > "$AIWS_TOOLS_LOCK"
+}
+# installed <paquete> <versión>: simula una instalación previa (de la imagen anterior o del usuario)
+installed() {
+  mkdir -p "$NPM_CONFIG_PREFIX/lib/node_modules/$1"
+  printf '{"version":"%s"}\n' "$2" > "$NPM_CONFIG_PREFIX/lib/node_modules/$1/package.json"
+}
+version_of() { sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$NPM_CONFIG_PREFIX/lib/node_modules/$1/package.json"; }
+ws_tools() { bash "$SCRIPT" "$@"; }
+
+t_rejects_unknown_action() {
+  sandbox args "claude|@anthropic-ai/claude-code|2.1.296"
+  ws_tools reinstall >/dev/null 2>&1; assert_eq "acción desconocida" 2 "$?"
+  ws_tools >/dev/null 2>&1; assert_eq "sin acción" 2 "$?"
+}
+
+t_missing_lock_is_a_no_op() {
+  sandbox nolock; rm -f "$AIWS_TOOLS_LOCK"
+  assert_ok "sin tools.lock no falla" ws_tools sync
+  assert_eq "no llama a npm" "" "$(cat "$CALLS")"
+}
+
+t_installs_missing_tools_at_the_pinned_version() {
+  sandbox missing "claude|@anthropic-ai/claude-code|2.1.296" "pi|@earendil-works/pi-coding-agent|1.6.0"
+  assert_ok "sync" ws_tools sync
+  assert_eq "llamadas" "@anthropic-ai/claude-code@2.1.296
+@earendil-works/pi-coding-agent@1.6.0" "$(cat "$CALLS")"
+  assert_eq "versión de claude" 2.1.296 "$(version_of @anthropic-ai/claude-code)"
+  grep -q "claude 2.1.296 instalado" "$LOG" && ok || nok "el log no registra la instalación"
+}
+
+t_up_to_date_tools_are_not_reinstalled() {
+  sandbox same "claude|@anthropic-ai/claude-code|2.1.296"
+  installed @anthropic-ai/claude-code 2.1.296
+  assert_ok "sync" ws_tools sync
+  assert_eq "no llama a npm" "" "$(cat "$CALLS")"
+}
+
+t_older_tools_are_upgraded_to_the_pin() {
+  sandbox older "pi|@earendil-works/pi-coding-agent|1.6.0"
+  installed @earendil-works/pi-coding-agent 1.5.9
+  assert_ok "sync" ws_tools sync
+  assert_eq "versión" 1.6.0 "$(version_of @earendil-works/pi-coding-agent)"
+}
+
+t_newer_user_version_is_kept() {   # "pi update" / "claude update" del usuario no se deshacen al reiniciar
+  sandbox newer "pi|@earendil-works/pi-coding-agent|1.6.0" "claude|@anthropic-ai/claude-code|2.1.296"
+  installed @earendil-works/pi-coding-agent 1.10.0
+  installed @anthropic-ai/claude-code 2.1.296-rc.1
+  assert_ok "sync" ws_tools sync
+  assert_eq "pi se conserva" 1.10.0 "$(version_of @earendil-works/pi-coding-agent)"
+  assert_eq "solo la prerelease anterior se actualiza" "@anthropic-ai/claude-code@2.1.296" "$(cat "$CALLS")"
+}
+
+t_broken_install_is_reinstalled() {   # una instalación cortada (sin package.json legible) no se queda rota para siempre
+  sandbox broken "claude|@anthropic-ai/claude-code|2.1.296"
+  mkdir -p "$NPM_CONFIG_PREFIX/lib/node_modules/@anthropic-ai/claude-code"
+  echo 'no es json' > "$NPM_CONFIG_PREFIX/lib/node_modules/@anthropic-ai/claude-code/package.json"
+  assert_ok "sync" ws_tools sync
+  assert_eq "versión" 2.1.296 "$(version_of @anthropic-ai/claude-code)"
+}
+
+t_latest_pin_only_installs_when_missing() {
+  sandbox latest "claude|@anthropic-ai/claude-code|latest" "pi|@earendil-works/pi-coding-agent|"
+  installed @anthropic-ai/claude-code 2.0.0
+  assert_ok "sync" ws_tools sync
+  assert_eq "solo pi (vacío = latest)" "@earendil-works/pi-coding-agent@latest" "$(cat "$CALLS")"
+}
+
+t_one_failure_does_not_stop_the_others() {
+  sandbox fail "claude|@anthropic-ai/claude-code|2.1.296" "pi|@earendil-works/pi-coding-agent|1.6.0"
+  FAKE_NPM_FAIL=@anthropic-ai/claude-code ws_tools sync >/dev/null 2>&1
+  assert_eq "sale con error" 1 "$?"
+  assert_eq "pi se instala igual" 1.6.0 "$(version_of @earendil-works/pi-coding-agent)"
+  grep -q "claude: falló" "$LOG" && ok || nok "el log no registra el fallo"
+}
+
+t_rejects_malformed_lock_lines() {   # el lock lo genera el Dockerfile: una línea rara no se pasa a npm
+  sandbox bad "claude|@anthropic-ai/claude-code|2.1.296; rm -rf ~" "x|--registry=http://evil|1.0.0" "pi|@earendil-works/pi-coding-agent|1.6.0"
+  ws_tools sync >/dev/null 2>&1
+  assert_eq "sale con error" 1 "$?"
+  assert_eq "solo la línea válida" "@earendil-works/pi-coding-agent@1.6.0" "$(cat "$CALLS")"
+}
+
+t_status_lists_each_tool_state() {
+  sandbox status "claude|@anthropic-ai/claude-code|2.1.296" "pi|@earendil-works/pi-coding-agent|1.6.0" "opencode|opencode-ai|1.19.0"
+  installed @anthropic-ai/claude-code 2.1.296
+  installed @earendil-works/pi-coding-agent 1.7.0
+  out="$(ws_tools status)"; assert_eq "status sale bien" 0 "$?"
+  grep -qE '^claude +2\.1\.296 +2\.1\.296 +al día' <<< "$out" && ok || nok "claude: $out"
+  grep -qE '^pi +1\.6\.0 +1\.7\.0 +más nueva \(se conserva\)' <<< "$out" && ok || nok "pi: $out"
+  grep -qE '^opencode +1\.19\.0 +- +falta' <<< "$out" && ok || nok "opencode: $out"
+  assert_eq "status no instala" "" "$(cat "$CALLS")"
+}
+
+t_concurrent_sync_waits_for_the_lock() {   # el sync del arranque y uno manual no instalan a la vez
+  sandbox lock "pi|@earendil-works/pi-coding-agent|1.6.0"
+  mkdir -p "$HOME/.cache"
+  ( exec 9>"$HOME/.cache/ws-tools.lock"; flock 9; sleep 4 ) &
+  sleep 0.5
+  AIWS_TOOLS_LOCK_WAIT=1 ws_tools sync >/dev/null 2>&1
+  assert_eq "sin el lock sale con error" 1 "$?"
+  assert_eq "no llama a npm" "" "$(cat "$CALLS")"
+  wait
+}
+
+for t in t_rejects_unknown_action t_missing_lock_is_a_no_op t_installs_missing_tools_at_the_pinned_version \
+         t_up_to_date_tools_are_not_reinstalled t_older_tools_are_upgraded_to_the_pin t_newer_user_version_is_kept \
+         t_broken_install_is_reinstalled t_latest_pin_only_installs_when_missing t_one_failure_does_not_stop_the_others \
+         t_rejects_malformed_lock_lines t_status_lists_each_tool_state t_concurrent_sync_waits_for_the_lock; do
+  run "$t"
+done
+
+p="$(wc -l < "$PASSES" | tr -d ' ')"; f="$(wc -l < "$FAILS" | tr -d ' ')"
+echo; echo "Resultado: $p ok, $f fallos"
+(( f == 0 ))

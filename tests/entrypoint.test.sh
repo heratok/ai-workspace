@@ -40,6 +40,7 @@ start_ws() {
     -v "$P-$name-home:/home/ai" -v "$P-$name-ws:/workspace" -v "$P-$name-keys:/etc/ssh/host_keys" \
     -v "$ROOT/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro" \
     -v "$ROOT/config/autostart.sh:/etc/ai-workspace/autostart.sh:ro" \
+    -v "$ROOT/config/ws-tools:/usr/local/bin/ws-tools:ro" \
     -v "$ROOT/config/sshd-ai-workspace.conf:/etc/ssh/sshd_config.d/10-ai-workspace.conf:ro" \
     "$IMAGE" >/dev/null
 }
@@ -212,11 +213,25 @@ t_broken_autostart_script_cannot_block_boot() {   # se cuelga e ignora TERM: el 
   assert_has "avisa en el log" "$(as_ai autohang 'cat ~/.config/ai-workspace/autostart.log')" "FALLÓ"
 }
 
+t_agent_cli_sync_without_network_does_not_block_boot() {   # ws-tools sync va en segundo plano: sin red, sshd arranca igual
+  start_ws offline --network none; wait_ready offline || { nok "el contenedor no arrancó sin red"; return 0; }
+  local i log=""
+  for ((i = 0; i < 90; i++)); do
+    log="$(as_ai offline 'cat ~/.config/ai-workspace/tools-sync.log 2>/dev/null')"
+    [[ "$log" == *"falló la instalación"* ]] && break
+    sleep 1
+  done
+  assert_has "el fallo queda en el log" "$log" "falló la instalación"
+  assert_eq "el log es de ai" ai "$(owner offline /home/ai/.config/ai-workspace/tools-sync.log)"
+  assert_has "el arranque lo anuncia" "$(docker logs "$P-offline" 2>&1)" "ws-tools sync"
+}
+
 for t in t_fresh_home_gets_install_dirs_owned_by_ai t_planted_symlinks_are_not_followed_by_root t_sshd_forwarding_is_restricted \
          t_stop_shuts_down_devdb_cleanly t_herdr_server_starts_with_the_container t_herdr_autostart_can_be_disabled \
          t_self_updating_tools_get_a_user_copy t_user_tool_copy_is_kept_unless_the_image_is_newer \
          t_user_tool_versions_compare_prereleases_and_unreadable_copies t_broken_user_tool_copy_cannot_block_boot \
-         t_autostart_survives_restart_and_stops_cleanly t_broken_autostart_script_cannot_block_boot; do
+         t_autostart_survives_restart_and_stops_cleanly t_broken_autostart_script_cannot_block_boot \
+         t_agent_cli_sync_without_network_does_not_block_boot; do
   run "$t"
 done
 

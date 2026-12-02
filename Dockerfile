@@ -1,7 +1,13 @@
 # syntax=docker/dockerfile:1.7
-# Imagen "todo incluido": nada del sistema se instala a mano después.
+# Imagen base: lo que casi nunca cambia (sistema, Node, uv, mise, Playwright, binarios verificados).
+# Las CLIs de agentes (Claude Code, Pi, opencode) NO van en la imagen: se instalan en el volumen del
+# usuario (~/.npm-global) desde /etc/ai-workspace/tools.lock con "ws-tools sync", que el entrypoint corre
+# al arrancar. Así se actualizan solas sin root y subir su versión no reconstruye la imagen.
 # Todo lo de sistema va en /usr/local u /opt (el volumen ai_home oculta /home/ai).
 # Versiones fijadas: builds reproducibles. Súbelas con un PR ("latest" para flotar).
+# Cada ARG se declara justo antes del primer RUN que lo usa: Docker invalida la caché de TODOS los RUN
+# posteriores a un ARG que cambia, así que subir una versión solo reconstruye desde su capa.
+# Las capas van de la que menos cambia a la que más.
 ARG UV_VERSION=0.13.0
 # Docker no expande variables en "COPY --from=": uv va como etapa propia
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
@@ -11,50 +17,6 @@ FROM debian:13-slim
 LABEL org.ai-workspace.image="true"
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG USERNAME=ai
-ARG USER_UID=1000
-ARG USER_GID=1000
-# Node: deja NODE_VERSION vacío para tomar la última del major, o fíjala (ej. 24.11.1)
-ARG NODE_MAJOR=24
-ARG NODE_VERSION=""
-# --- Versiones fijadas de las CLIs (vacío o "latest" = la última al construir) ---
-ARG CLAUDE_CODE_VERSION=2.1.296
-ARG PI_VERSION=1.6.0
-ARG OPENCODE_VERSION=1.19.0
-ARG PNPM_VERSION=12.18.0
-ARG PLAYWRIGHT_VERSION=1.64.0
-ARG PLAYWRIGHT_CLI_VERSION=0.1.22
-ARG PLAYWRIGHT_MCP_VERSION=0.0.83
-ARG MISE_VERSION=v2026.10.8
-# Herdr y Gentle AI: binario de la release fijada, verificado con su checksum (sin ejecutar instaladores en vivo).
-# Herdr: SHA256 de cada binario (GitHub los publica como "digest"); Gentle AI: se verifica con el checksums.txt de su release.
-# Cámbialos con scripts/update-pins.sh (list / choose / set / latest), no a mano.
-ARG HERDR_VERSION=0.9.5
-ARG HERDR_SHA256_AMD64=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
-ARG HERDR_SHA256_ARM64=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
-ARG GENTLE_AI_VERSION=4.6.0
-# Doppler: release de GitHub verificada con su checksums.txt (antes: repo apt sin versión).
-ARG DOPPLER_VERSION=3.77.0
-# --- Componentes (se eligen con "./setup.sh components"; true/false) ---
-ARG INSTALL_CLAUDE=true
-ARG INSTALL_PI=true
-ARG INSTALL_OPENCODE=false
-ARG INSTALL_PLAYWRIGHT=true
-ARG INSTALL_PLAYWRIGHT_BROWSERS=true
-ARG INSTALL_GENTLE_AI=true
-ARG INSTALL_AGY=true
-# CLIs npm adicionales para todo el equipo (separadas por espacio)
-ARG NPM_EXTRA_PACKAGES=""
-# PostgreSQL dentro del workspace (servidor + cliente) y extensiones (postgresql-<major>-<ext>)
-ARG PG_MAJOR=17
-# false = la BD se instala bajo demanda con "devdb install" (sin root)
-ARG INSTALL_PG_SERVER=false
-ARG PG_EXTENSIONS="pgvector"
-ARG INSTALL_MSSQL_TOOLS=false
-# Herdr (runtime persistente para agentes, https://herdr.dev)
-ARG INSTALL_HERDR=true
-# Doppler CLI (gestor de secretos, https://docs.doppler.com)
-ARG INSTALL_DOPPLER=true
 
 SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
 
@@ -75,6 +37,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # 1b. Repos oficiales: GitHub CLI, PostgreSQL (PGDG) y, opcional, Microsoft SQL
 #     El servidor PostgreSQL se instala SIN cluster: cada usuario crea el suyo con "devdb"
 # ---------------------------------------------------------------------------
+# PostgreSQL dentro del workspace (servidor + cliente) y extensiones (postgresql-<major>-<ext>)
+ARG PG_MAJOR=17
+# false = la BD se instala bajo demanda con "devdb install" (sin root)
+ARG INSTALL_PG_SERVER=false
+ARG PG_EXTENSIONS="pgvector"
+ARG INSTALL_MSSQL_TOOLS=false
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     arch="$(dpkg --print-architecture)" \
@@ -110,6 +78,9 @@ ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8
 # ---------------------------------------------------------------------------
 # 2. Node.js oficial (verificado con SHA256) en /usr/local
 # ---------------------------------------------------------------------------
+# Node: deja NODE_VERSION vacío para tomar la última del major, o fíjala (ej. 24.11.1)
+ARG NODE_MAJOR=24
+ARG NODE_VERSION=""
 RUN case "$(dpkg --print-architecture)" in \
       amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "arquitectura no soportada"; exit 1 ;; \
     esac \
@@ -129,24 +100,29 @@ RUN case "$(dpkg --print-architecture)" in \
 # 3. Gestores sin root: uv (Python) y mise (otros runtimes por usuario/proyecto)
 # ---------------------------------------------------------------------------
 COPY --from=uv /uv /uvx /usr/local/bin/
+ARG MISE_VERSION=v2026.10.8
 RUN curl -fsSL https://mise.run | MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH=/usr/local/bin/mise sh \
  && mise --version && uv --version
 
 # ---------------------------------------------------------------------------
-# 4. CLIs globales de npm horneadas en la imagen (/usr/local)
+# 4. CLIs globales de npm horneadas en la imagen (/usr/local): pnpm, Playwright y las extra del equipo.
 #    pnpm va siempre y fijado (corepack solo activa yarn: su shim de pnpm chocaría con este y descargaría al usarlo)
+#    Playwright se queda aquí: sus navegadores (paso 5) dependen de la revisión de playwright-core que trae cada paquete.
 # ---------------------------------------------------------------------------
+# --- Componentes (se eligen con "./setup.sh components"; true/false) ---
+ARG INSTALL_PLAYWRIGHT=true
+ARG PNPM_VERSION=12.18.0
+ARG PLAYWRIGHT_VERSION=1.64.0
+ARG PLAYWRIGHT_CLI_VERSION=0.1.22
+ARG PLAYWRIGHT_MCP_VERSION=0.0.83
+# CLIs npm adicionales para todo el equipo (separadas por espacio)
+ARG NPM_EXTRA_PACKAGES=""
 RUN pkgs=("pnpm@${PNPM_VERSION:-latest}") \
- && if [[ "${INSTALL_CLAUDE}" == "true" ]];     then pkgs+=("@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:-latest}"); fi \
- && if [[ "${INSTALL_PI}" == "true" ]];         then pkgs+=("@earendil-works/pi-coding-agent@${PI_VERSION:-latest}"); fi \
- && if [[ "${INSTALL_OPENCODE}" == "true" ]];   then pkgs+=("opencode-ai@${OPENCODE_VERSION:-latest}"); fi \
  && if [[ "${INSTALL_PLAYWRIGHT}" == "true" ]]; then pkgs+=("playwright@${PLAYWRIGHT_VERSION:-latest}" "@playwright/cli@${PLAYWRIGHT_CLI_VERSION:-latest}" "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION:-latest}"); fi \
  && read -ra extra <<< "${NPM_EXTRA_PACKAGES}" && pkgs+=("${extra[@]}") \
- && if (( ${#pkgs[@]} )); then \
-      echo "npm global: ${pkgs[*]}" \
-   && npm install -g --omit=dev --no-fund --no-audit "${pkgs[@]}" \
-   && npm cache clean --force; \
-    fi
+ && echo "npm global: ${pkgs[*]}" \
+ && npm install -g --omit=dev --no-fund --no-audit "${pkgs[@]}" \
+ && npm cache clean --force
 
 # ---------------------------------------------------------------------------
 # 5. Chromium de Playwright + sus librerías (reemplaza la lista manual de libs)
@@ -156,6 +132,7 @@ RUN pkgs=("pnpm@${PNPM_VERSION:-latest}") \
 # - playwright-cli y playwright-mcp: traen su propio playwright-core (otra revisión) y usan el Chromium
 #   completo (~400 MB), nunca el headless-shell. Si sus revisiones coinciden, no se duplica.
 # Un proyecto con su propio @playwright/test descarga lo suyo con "npx playwright install chromium".
+ARG INSTALL_PLAYWRIGHT_BROWSERS=true
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
@@ -168,9 +145,27 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
  && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}"
 
 # ---------------------------------------------------------------------------
-# 6. Herdr: binario de la release fijada (HERDR_VERSION) verificado con su SHA-256.
-#    Se instala en /usr/local/bin para que sobreviva al volumen ai_home.
+# 6. Usuario sin privilegios
 # ---------------------------------------------------------------------------
+ARG USERNAME=ai
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN groupadd -g "${USER_GID}" "${USERNAME}" \
+ && useradd -m -u "${USER_UID}" -g "${USER_GID}" -s /usr/bin/zsh "${USERNAME}" \
+ && mkdir -p /workspace /run/sshd /etc/ssh/host_keys /etc/ai-workspace \
+ && chown "${USERNAME}:${USERNAME}" /workspace \
+ && chown -R "${USERNAME}:${USERNAME}" /opt/ms-playwright
+
+# ---------------------------------------------------------------------------
+# 7. Binarios de releases fijadas, verificados con su checksum (sin ejecutar instaladores en vivo).
+#    Van en /usr/local/bin para que sobrevivan al volumen ai_home.
+#    Cámbialos con scripts/update-pins.sh (list / choose / set / latest), no a mano.
+# ---------------------------------------------------------------------------
+# Herdr (runtime persistente para agentes, https://herdr.dev): SHA256 de cada binario (GitHub los publica como "digest")
+ARG INSTALL_HERDR=true
+ARG HERDR_VERSION=0.9.5
+ARG HERDR_SHA256_AMD64=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+ARG HERDR_SHA256_ARM64=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 RUN if [[ "${INSTALL_HERDR}" == "true" ]]; then \
       case "$(dpkg --print-architecture)" in \
         amd64) a=x86_64; sha="${HERDR_SHA256_AMD64}" ;; \
@@ -183,11 +178,9 @@ RUN if [[ "${INSTALL_HERDR}" == "true" ]]; then \
    && herdr --version; \
     fi
 
-# ---------------------------------------------------------------------------
-# 6a. Gentle AI: archivo de la release fijada (GENTLE_AI_VERSION) verificado con el checksums.txt de esa release
-#     y Antigravity CLI "agy" (instalador oficial; instala en ~/.local/bin, se mueve
-#     a /usr/local/bin para que no lo oculte el volumen ai_home)
-# ---------------------------------------------------------------------------
+# Gentle AI: archivo de la release fijada verificado con el checksums.txt de esa release
+ARG INSTALL_GENTLE_AI=true
+ARG GENTLE_AI_VERSION=4.6.0
 RUN if [[ "${INSTALL_GENTLE_AI}" == "true" ]]; then \
       f="gentle-ai_${GENTLE_AI_VERSION}_linux_$(dpkg --print-architecture).tar.gz" \
    && base="https://github.com/Gentleman-Programming/gentle-ai/releases/download/v${GENTLE_AI_VERSION}" \
@@ -198,7 +191,10 @@ RUN if [[ "${INSTALL_GENTLE_AI}" == "true" ]]; then \
    && rm -f "${f}" \
    && gentle-ai --version; \
     fi
-# Doppler CLI: tarball de su release fijada verificado con el checksums.txt de esa release (antes: repo apt sin versión)
+
+# Doppler CLI (gestor de secretos, https://docs.doppler.com): tarball de su release fijada verificado con su checksums.txt
+ARG INSTALL_DOPPLER=true
+ARG DOPPLER_VERSION=3.77.0
 RUN if [[ "${INSTALL_DOPPLER}" == "true" ]]; then \
       f="doppler_${DOPPLER_VERSION}_linux_$(dpkg --print-architecture).tar.gz" \
    && base="https://github.com/DopplerHQ/cli/releases/download/${DOPPLER_VERSION}" \
@@ -209,10 +205,13 @@ RUN if [[ "${INSTALL_DOPPLER}" == "true" ]]; then \
    && rm -f "${f}" \
    && doppler --version; \
     fi
+
 # Antigravity CLI (agy): SIEMPRE la última al construir. Decisión: Google no publica un listado de versiones ni
 # URLs predecibles (el bucket no se puede listar y cada build lleva un id impredecible), así que no se fija.
-# Su instalador verifica el SHA-512 del manifiesto. "./setup.sh update" (sin caché) la renueva.
+# Su instalador verifica el SHA-512 del manifiesto (instala en ~/.local/bin; se mueve a /usr/local/bin para que
+# no lo oculte el volumen ai_home). "./setup.sh update" (sin caché) la renueva.
 # fetch-script.sh: el CDN de Google a veces entrega el instalador en gzip sin avisar
+ARG INSTALL_AGY=true
 COPY --chmod=755 config/fetch-script.sh /tmp/fetch-script.sh
 RUN if [[ "${INSTALL_AGY}" == "true" ]]; then \
       tmp_home="$(mktemp -d)" \
@@ -224,20 +223,14 @@ RUN if [[ "${INSTALL_AGY}" == "true" ]]; then \
  && rm -f /tmp/fetch-script.sh
 
 # ---------------------------------------------------------------------------
-# 6b. Herramientas extra (Moshi, binarios propios...) -> config/extra-root.sh
+# 7b. Herramientas extra (Moshi, binarios propios...) -> config/extra-root.sh
 # ---------------------------------------------------------------------------
 COPY --chmod=755 config/extra-root.sh /tmp/extra-root.sh
 RUN /tmp/extra-root.sh && rm -f /tmp/extra-root.sh
 
 # ---------------------------------------------------------------------------
-# 7. Usuario sin privilegios y entorno para sesiones SSH
+# 8. Entorno para sesiones SSH y scripts del workspace
 # ---------------------------------------------------------------------------
-RUN groupadd -g "${USER_GID}" "${USERNAME}" \
- && useradd -m -u "${USER_UID}" -g "${USER_GID}" -s /usr/bin/zsh "${USERNAME}" \
- && mkdir -p /workspace /run/sshd /etc/ssh/host_keys /etc/ai-workspace \
- && chown "${USERNAME}:${USERNAME}" /workspace \
- && chown -R "${USERNAME}:${USERNAME}" /opt/ms-playwright
-
 COPY config/env.sh   /etc/ai-workspace/env.sh
 COPY config/zshrc    /etc/ai-workspace/zshrc
 COPY config/AGENTS.md /etc/ai-workspace/AGENTS.md
@@ -246,6 +239,7 @@ COPY config/autostart.sh /etc/ai-workspace/autostart.sh
 COPY --chown=${USER_UID}:${USER_GID} config/skel/zshrc /etc/skel-ai/.zshrc
 COPY config/sshd-ai-workspace.conf /etc/ssh/sshd_config.d/10-ai-workspace.conf
 COPY --chmod=755 config/ws-doctor /usr/local/bin/ws-doctor
+COPY --chmod=755 config/ws-tools /usr/local/bin/ws-tools
 COPY --chmod=755 config/devdb /usr/local/bin/devdb
 COPY --chmod=755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
@@ -256,12 +250,30 @@ RUN ln -sf /etc/ai-workspace/env.sh /etc/profile.d/10-ai-workspace.sh \
  && echo '[[ -r /etc/ai-workspace/zshrc ]] && source /etc/ai-workspace/zshrc' >> /etc/zsh/zshrc \
  && sed -i "s/^AllowUsers .*/AllowUsers ${USERNAME}/" /etc/ssh/sshd_config.d/10-ai-workspace.conf
 
+# ---------------------------------------------------------------------------
+# 9. CLIs de agentes (las que más cambian): solo su versión fijada entra en la imagen, en tools.lock.
+#    "ws-tools sync" las instala como "ai" en ~/.npm-global (el entrypoint lo corre al arrancar).
+#    Subir una de estas versiones solo cambia estas últimas capas (unos KB).
+# ---------------------------------------------------------------------------
+ARG INSTALL_CLAUDE=true
+ARG INSTALL_PI=true
+ARG INSTALL_OPENCODE=false
+ARG CLAUDE_CODE_VERSION=2.1.296
+ARG PI_VERSION=1.6.0
+ARG OPENCODE_VERSION=1.19.0
+RUN { echo "# Generado al construir la imagen: CLIs de agentes que instala \"ws-tools sync\" (bin|paquete npm|versión)"; \
+      if [[ "${INSTALL_CLAUDE}" == "true" ]];   then echo "claude|@anthropic-ai/claude-code|${CLAUDE_CODE_VERSION:-latest}"; fi; \
+      if [[ "${INSTALL_PI}" == "true" ]];       then echo "pi|@earendil-works/pi-coding-agent|${PI_VERSION:-latest}"; fi; \
+      if [[ "${INSTALL_OPENCODE}" == "true" ]]; then echo "opencode|opencode-ai|${OPENCODE_VERSION:-latest}"; fi; \
+    } > /etc/ai-workspace/tools.lock \
+ && cat /etc/ai-workspace/tools.lock
+
 # Guía para agentes: anexa los componentes realmente incluidos en esta imagen
 RUN yn() { [[ "$1" == "true" ]] && echo sí || echo no; } \
  && { echo; echo "## Componentes incluidos en esta imagen"; echo; \
-      echo "- Claude Code: $(yn "${INSTALL_CLAUDE}")"; \
-      echo "- Pi: $(yn "${INSTALL_PI}")"; \
-      echo "- opencode: $(yn "${INSTALL_OPENCODE}")"; \
+      echo "- Claude Code: $(yn "${INSTALL_CLAUDE}") (se instala en ~/.npm-global con ws-tools sync)"; \
+      echo "- Pi: $(yn "${INSTALL_PI}") (se instala en ~/.npm-global con ws-tools sync)"; \
+      echo "- opencode: $(yn "${INSTALL_OPENCODE}") (se instala en ~/.npm-global con ws-tools sync)"; \
       echo "- Playwright (playwright, playwright-cli, playwright-mcp): $(yn "${INSTALL_PLAYWRIGHT}")"; \
       echo "- Gentle AI: $(yn "${INSTALL_GENTLE_AI}")"; \
       echo "- Antigravity (agy): $(yn "${INSTALL_AGY}")"; \

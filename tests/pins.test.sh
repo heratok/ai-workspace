@@ -34,11 +34,36 @@ t_every_pin_arg_has_a_concrete_default() {
   done
 }
 
+# Docker invalida la caché de TODOS los RUN posteriores a un ARG que cambia: cada ARG (después del FROM)
+# se declara justo antes del RUN que lo usa, sin un RUN en medio que se reconstruya por nada.
+t_args_are_declared_right_before_their_first_run() {
+  local out
+  # Por cada RUN (con sus líneas de continuación): los ARG pendientes que usa quedan resueltos; los que no usa
+  # quedan "saltados". Se informa un ARG saltado que algún RUN posterior sí usa (ARG solo de entorno, como
+  # DEBIAN_FRONTEND, nunca se cita y no cuenta).
+  out="$(awk '
+    function uses(a) { return index(body, "$" a) || index(body, "${" a) }
+    /^FROM / { staged = 1; next }
+    staged && /^ARG [A-Z_0-9]+=/ { name = $2; sub(/=.*/, "", name); pending[name] = 1; next }
+    staged && /^RUN / { inrun = 1; body = ""; runline = NR }
+    inrun {
+      body = body "\n" $0
+      if ($0 ~ /\\$/) next
+      inrun = 0
+      for (a in pending) {
+        if (uses(a)) { if (a in skipped) print a " (RUN de la línea " skipped[a] " antes de su primer uso)"; delete pending[a] }
+        else if (!(a in skipped)) skipped[a] = runline
+      }
+    }
+  ' "$DOCKERFILE")"
+  assert_eq "ARG con un RUN que no lo usa antes de su primer uso" "" "$out"
+}
+
 t_npm_packages_are_installed_with_explicit_versions() {
   local body; body="$(<"$DOCKERFILE")"
-  assert_has "claude"   "$body" '@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:-latest}'
-  assert_has "pi"       "$body" '@earendil-works/pi-coding-agent@${PI_VERSION:-latest}'
-  assert_has "opencode" "$body" 'opencode-ai@${OPENCODE_VERSION:-latest}'
+  assert_has "claude"   "$body" 'claude|@anthropic-ai/claude-code|${CLAUDE_CODE_VERSION:-latest}'
+  assert_has "pi"       "$body" 'pi|@earendil-works/pi-coding-agent|${PI_VERSION:-latest}'
+  assert_has "opencode" "$body" 'opencode|opencode-ai|${OPENCODE_VERSION:-latest}'
   assert_has "pnpm"     "$body" 'pnpm@${PNPM_VERSION:-latest}'
   assert_has "playwright" "$body" 'playwright@${PLAYWRIGHT_VERSION:-latest}'
   assert_has "pw cli"   "$body" '@playwright/cli@${PLAYWRIGHT_CLI_VERSION:-latest}'
@@ -191,7 +216,7 @@ t_playwright_installs_only_the_browser_each_tool_uses() {   # medido: cli/mcp us
   ! grep -q 'playwright install --with-deps chromium' "$DOCKERFILE" && ok || nok "no debe quedar 'install --with-deps chromium' (baja los dos navegadores)"
 }
 
-for t in t_every_pin_arg_has_a_concrete_default t_npm_packages_are_installed_with_explicit_versions \
+for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before_their_first_run t_npm_packages_are_installed_with_explicit_versions \
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
          t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
   run "$t"

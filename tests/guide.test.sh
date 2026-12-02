@@ -99,9 +99,9 @@ t_seed_missing_guide_is_noop() {
 
 # ================================================================== contenido de la guía
 # Binarios que la guía puede citar en sus tablas de comandos.
-GUIDE_ALLOWED=(npm npx uv mise devdb doppler gh ws-doctor playwright playwright-cli psql redis-cli curl git node python3 pip)
+GUIDE_ALLOWED=(npm npx uv mise devdb doppler gh ws-doctor ws-tools playwright playwright-cli psql redis-cli curl git node python3 pip)
 # Los que el job "build" de CI verifica con command -v dentro de la imagen.
-CI_CHECKED=(npm uv mise devdb ws-doctor gh doppler psql git node playwright playwright-cli)
+CI_CHECKED=(npm uv mise devdb ws-doctor ws-tools gh doppler psql git node playwright playwright-cli)
 
 t_guide_exists_and_short() {
   assert_file "config/AGENTS.md existe" "$GUIDE_SRC"

@@ -13,7 +13,7 @@ Todo esto queda instalado al construir la imagen; no hay que instalar nada a man
 | Compilación | `build-essential`, `pkg-config`, `make`, `libpq-dev` (para módulos nativos de npm y pip) |
 | Bases de datos | Clientes `psql`/`pg_dump` 17, `sqlite3`, `redis-cli`, `mariadb`/`mysql`. **Servidores bajo demanda sin root:** `devdb install postgres` y `devdb install redis`. `sqlcmd`/`bcp` opcionales |
 | Secretos | **Doppler CLI** (`doppler login`, `doppler run -- …`) |
-| Agentes / IA | Claude Code, Pi, **Antigravity CLI (agy)**, **Gentle AI**, opencode (opcional), **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**, con su Chromium incluido (no hace falta Google Chrome) |
+| Agentes / IA | Claude Code, Pi y opencode (opcional): se instalan en tu home al arrancar, ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode). En la imagen: **Antigravity CLI (agy)**, **Gentle AI**, **Herdr**, Playwright, **playwright-cli** y **playwright-mcp**, con su Chromium incluido (no hace falta Google Chrome) |
 | CLI | `zsh`, `fzf`, `rg`, `fd`, `bat`, `jq`, `tree`, `htop`, `tmux`, `vim`, `nano`, `direnv`, `shellcheck`, `mosh` |
 
 ```bash
@@ -135,7 +135,7 @@ curl -fsSL https://bun.sh/install | bash           # -> ~/.bun/bin
 curl -fsSL https://sh.rustup.rs | sh -s -- -y      # -> ~/.cargo/bin
 ```
 
-Si un instalador pide `sudo` o escribe en `/usr/local`, no va a funcionar como `ai`. En ese caso usa `mise`, `npm i -g` o `uv tool`, o agrégalo a la imagen en `config/extra-root.sh`. Para tener opencode en la imagen para todo el equipo, actívalo en `./setup.sh components`.
+Si un instalador pide `sudo` o escribe en `/usr/local`, no va a funcionar como `ai`. En ese caso usa `mise`, `npm i -g` o `uv tool`, o agrégalo a la imagen en `config/extra-root.sh`. Para tener opencode en todos los workspaces del equipo, actívalo en `./setup.sh components`.
 
 ### Herdr (incluido)
 
@@ -161,7 +161,7 @@ agy                # Antigravity CLI. La primera vez muestra una URL: ábrela en
 
 - Gentle AI se instala desde el binario de la versión fijada (`GENTLE_AI_VERSION`), verificado con el `checksums.txt` de su release. `gentle-ai upgrade` lo actualiza sin root (ver abajo).
 - Gentle AI escribe su configuración en tu home (`~/.claude`, configuración de opencode, etc.), dentro del volumen `ai_home`.
-- **Gentle-Shell: usa "On my existing Pi", no "Separate install".** "Separate install" aísla cada proceso en una unidad transitoria de systemd del usuario (`systemd-run --user`), y el contenedor no tiene systemd (PID 1 es `docker-init`, sin `/run/user/UID`). Por eso falla con `the delegated unit launch probe failed: set XDG_RUNTIME_DIR …`. Exportar `XDG_RUNTIME_DIR` no lo arregla. Elige **On my existing Pi** (reutiliza el Pi de la imagen) o instala por CLI con `gentle-ai install --agent pi`. CodeGraph solo está disponible con "Separate install", así que en el workspace queda apagado. `ws-doctor` lo informa en la sección "Gentle AI (Gentle-Shell)".
+- **Gentle-Shell: usa "On my existing Pi", no "Separate install".** "Separate install" aísla cada proceso en una unidad transitoria de systemd del usuario (`systemd-run --user`), y el contenedor no tiene systemd (PID 1 es `docker-init`, sin `/run/user/UID`). Por eso falla con `the delegated unit launch probe failed: set XDG_RUNTIME_DIR …`. Exportar `XDG_RUNTIME_DIR` no lo arregla. Elige **On my existing Pi** (reutiliza el Pi del workspace) o instala por CLI con `gentle-ai install --agent pi`. CodeGraph solo está disponible con "Separate install", así que en el workspace queda apagado. `ws-doctor` lo informa en la sección "Gentle AI (Gentle-Shell)".
 - **agy en un servidor sin navegador:** también puedes hacer login en tu PC y copiar `~/.gemini/antigravity-cli/antigravity-oauth-token` a la misma ruta dentro del workspace.
 
 ### Herramientas que se actualizan solas
@@ -173,7 +173,22 @@ agy                # Antigravity CLI. La primera vez muestra una URL: ábrela en
 - Una prerelease (por ejemplo `0.9.5-rc.1`) cuenta como anterior a su versión final. Si no se puede leer la versión de tu copia, se conserva y el arranque lo avisa en el log.
 - Para volver a la versión de la imagen: `rm ~/.local/bin/gentle-ai` (o `herdr`) y reinicia el contenedor.
 
-**Pi** es un paquete npm, no un binario suelto, así que funciona distinto: `pi update` usa `PI_SELF_UPDATE_COMMAND` (definida en `config/env.sh`), que instala la última versión en `~/.npm-global` sin root. Esa copia va antes que la de la imagen en el `PATH` y **no** se reemplaza sola cuando la imagen trae una más nueva. Para volver a la versión de la imagen (`PI_VERSION`): `npm rm -g @earendil-works/pi-coding-agent`. Para fijar una versión en todo el equipo, sube `PI_VERSION` en el `.env` y ejecuta `./setup.sh update`.
+**Claude Code, Pi y opencode** no están en la imagen: viven en tu `~/.npm-global` (ver [CLIs de agentes](#clis-de-agentes-claude-code-pi-opencode)), así que `claude update` y `pi update` funcionan sin root y sin copias. `pi update` usa `PI_SELF_UPDATE_COMMAND` (definida en `config/env.sh`).
+
+### CLIs de agentes (Claude Code, Pi, opencode)
+
+Son las herramientas que más cambian, así que la imagen solo trae su **versión fijada** (`CLAUDE_CODE_VERSION`, `PI_VERSION`, `OPENCODE_VERSION`) en `/etc/ai-workspace/tools.lock`. Al arrancar el contenedor, `ws-tools sync` las instala como `ai` en `~/.npm-global` (volumen `ai_home`). Subir una de esas versiones solo cambia las últimas capas de la imagen (unos KB): ya no se reconstruye ni se vuelve a descargar todo.
+
+```bash
+ws-tools status   # versión fijada, instalada y estado de cada una
+ws-tools sync     # instala lo que falta o es más viejo que la versión fijada
+```
+
+- **Primer arranque:** se descargan en segundo plano (1 o 2 minutos); `sshd` no espera. Si entras antes, `ws-doctor` las marca como pendientes.
+- **Sin red:** el contenedor arranca igual. Se reintenta en el próximo arranque, o ejecuta `ws-tools sync` a mano. Log: `~/.config/ai-workspace/tools-sync.log`.
+- **Tu versión manda si es más nueva:** si actualizaste con `claude update` o `pi update`, un reinicio no la baja. Una instalación cortada (sin `package.json` legible) se reinstala.
+- **Volver a la fijada:** `npm rm -g @anthropic-ai/claude-code` (o `@earendil-works/pi-coding-agent`, `opencode-ai`) y `ws-tools sync`.
+- **Para todo el equipo:** sube la versión con `./setup.sh tools` (o en el `.env`) y ejecuta `./setup.sh update`.
 
 ### Procesos que arrancan con el contenedor (autostart.d)
 

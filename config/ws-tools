@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# ws-tools: CLIs de agentes (Claude Code, Pi, opencode) en el volumen del usuario, sin root.
+#
+#   ws-tools sync     instala o actualiza a la versión fijada lo que falta o es más viejo
+#   ws-tools status   muestra versión fijada, instalada y estado de cada una
+#
+# La imagen solo trae la versión fijada (/etc/ai-workspace/tools.lock, una línea "bin|paquete npm|versión").
+# Se instalan en $NPM_CONFIG_PREFIX (~/.npm-global), que es del usuario: "claude update" y "pi update"
+# funcionan sin root. Nunca se baja una versión más nueva que instaló el usuario.
+# El entrypoint corre "ws-tools sync" en segundo plano en cada arranque; si falla (sin red), reintenta en el
+# próximo arranque o con "ws-tools sync". Log: ~/.config/ai-workspace/tools-sync.log
+set -uo pipefail
+
+LOCK_FILE="${AIWS_TOOLS_LOCK:-/etc/ai-workspace/tools.lock}"
+PREFIX="${NPM_CONFIG_PREFIX:-$HOME/.npm-global}"
+LOG="${AIWS_TOOLS_LOG:-$HOME/.config/ai-workspace/tools-sync.log}"
+NPM="${AIWS_NPM:-npm}"
+LOCK_WAIT="${AIWS_TOOLS_LOCK_WAIT:-900}"
+
+usage() { echo "Uso: ws-tools sync | status" >&2; exit 2; }
+
+# Nombre, paquete npm y versión válidos: la línea nunca llega a npm como opción ni como shell
+valid_entry() {   # valid_entry BIN PAQUETE VERSIÓN
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
+  [[ "$2" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]] || return 1
+  [[ -z "$3" || "$3" == latest || "$3" =~ ^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$ ]]
+}
+
+# Entradas del lock: "bin paquete versión" (versión vacía = latest). Una línea inválida va a stderr y
+# hace que devuelva 1 (el lock lo genera el Dockerfile: una línea rara es un error, no algo que adivinar).
+entries() {
+  local bin pkg ver rc=0
+  [[ -r "$LOCK_FILE" ]] || return 0
+  while IFS='|' read -r bin pkg ver; do
+    [[ -z "$bin" || "$bin" == \#* ]] && continue
+    if valid_entry "$bin" "$pkg" "$ver"; then echo "$bin $pkg ${ver:-latest}"
+    else echo "línea inválida en $LOCK_FILE: $bin|$pkg|$ver" >&2; rc=1; fi
+  done < "$LOCK_FILE"
+  return "$rc"
+}
+
+# Versión instalada en el prefijo: vacío si no está, "?" si la instalación está rota (sin package.json legible)
+installed_version() {
+  local dir="$PREFIX/lib/node_modules/$1" v
+  [[ -e "$dir" ]] || return 0
+  v="$(sed -n -E 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p; s/.*"version":"([^"]+)".*/\1/p' \
+        "$dir/package.json" 2>/dev/null | head -n1)"
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$ ]] && echo "$v" || echo "?"
+}
+
+newer() {   # ¿$1 es más nueva que $2? Una prerelease (x.y.z-rc.1) es anterior a su versión final (x.y.z)
+  [[ "$1" != "$2" ]] || return 1
+  local a="${1%%-*}" b="${2%%-*}"
+  if [[ "$a" == "$b" ]]; then [[ "$1" != *-* && "$2" == *-* ]]; return; fi
+  [[ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1)" == "$a" ]]
+}
+
+# Estado de una herramienta: falta | rota | al día | vieja | más nueva
+state() {   # state VERSIÓN_FIJADA VERSIÓN_INSTALADA
+  local want="$1" cur="$2"
+  if [[ -z "$cur" ]]; then echo falta
+  elif [[ "$cur" == "?" ]]; then echo rota
+  elif [[ "$want" == latest || "$cur" == "$want" ]]; then echo "al día"
+  elif newer "$want" "$cur"; then echo vieja
+  else echo "más nueva"
+  fi
+}
+
+say() { local line; line="$(date '+%F %T') $*"; echo "$line"; echo "$line" >> "$LOG" 2>/dev/null || true; }
+
+sync_tools() {
+  [[ "$(id -u)" != 0 ]] || { echo "ws-tools: no se ejecuta como root (instala en el home del usuario)" >&2; exit 1; }
+  mkdir -p "$(dirname "$LOG")" "$HOME/.cache" "$PREFIX"
+  exec 9>"$HOME/.cache/ws-tools.lock"
+  flock -w "$LOCK_WAIT" 9 || { say "ws-tools: otro sync sigue en curso; se omite"; exit 1; }
+
+  local bin pkg want cur st rc=0 list errs line
+  errs="$(mktemp)"
+  list="$(entries 2>"$errs")" || rc=1
+  while read -r line; do say "$line"; done < "$errs"
+  rm -f "$errs"
+  [[ -n "$list" ]] || return "$rc"
+  while read -r bin pkg want; do
+    cur="$(installed_version "$pkg")"
+    st="$(state "$want" "$cur")"
+    case "$st" in
+      "al día") continue ;;
+      "más nueva") say "$bin ${cur} se conserva (más nueva que la fijada ${want})"; continue ;;
+    esac
+    if "$NPM" install -g --no-fund --no-audit --prefix "$PREFIX" "$pkg@$want" >>"$LOG" 2>&1; then
+      say "$bin $(installed_version "$pkg") instalado (fijada: ${want}; antes: ${cur:-no estaba})"
+    else
+      say "$bin: falló la instalación de $pkg@$want (se reintenta en el próximo arranque o con: ws-tools sync)"
+      rc=1
+    fi
+  done <<< "$list"
+  return "$rc"
+}
+
+status_tools() {
+  local bin pkg want cur st
+  printf '%-10s %-12s %-12s %s\n' CLI fijada instalada estado
+  while read -r bin pkg want; do
+    [[ -n "$bin" ]] || continue
+    cur="$(installed_version "$pkg")"
+    st="$(state "$want" "$cur")"
+    [[ "$st" == "más nueva" ]] && st="más nueva (se conserva)"
+    [[ "$st" == falta || "$st" == rota || "$st" == vieja ]] && st="$st (ws-tools sync)"
+    printf '%-10s %-12s %-12s %s\n' "$bin" "$want" "${cur:--}" "$st"
+  done < <(entries)
+}
+
+case "${1:-}" in
+  sync)   sync_tools ;;
+  status) status_tools ;;
+  *)      usage ;;
+esac
