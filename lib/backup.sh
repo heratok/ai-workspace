@@ -18,16 +18,25 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   (( ${#mounts[@]} )) || { warn "No hay volúmenes de datos que respaldar."; return 0; }
   mkdir -p "$dest"; chmod 700 "$dest"
   file="$AIWS_NAME-$(date +%Y%m%d-%H%M%S).tar.gz"
+  # Nunca se pisa un respaldo del mismo segundo (p. ej. backup y el respaldo de seguridad de restore)
+  while [[ -e "$dest/$file" || -e "$dest/$file.partial" ]]; do
+    sleep 1; file="$AIWS_NAME-$(date +%Y%m%d-%H%M%S).tar.gz"
+  done
   img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)"
   # Si PostgreSQL local está corriendo, se detiene para un respaldo consistente
   docker exec -u "$WS_USER" "$CONTAINER" devdb stop all >/dev/null 2>&1 || true
   info "Respaldando home y proyectos -> backups/$file"
   # tar sale por stdout: el archivo lo crea este usuario (umask 077 -> 600), no root dentro del contenedor.
   # Se escribe como .partial y solo se renombra si tar terminó bien (nunca queda un respaldo a medias con nombre válido).
+  # Ctrl+C/TERM: borra el .partial y reanuda las BD locales antes de salir.
+  local prev_traps; prev_traps="$(trap -p INT TERM)"
+  trap 'rm -f -- "$dest/$file.partial"; docker exec -u "$WS_USER" "$CONTAINER" devdb autostart >/dev/null 2>&1 || true
+        trap - INT TERM; die "Respaldo interrumpido; no se guardó ningún archivo."' INT TERM
   if ( umask 077; docker run --rm "${mounts[@]}" --entrypoint tar "$img" czf - -C /v . > "$dest/$file.partial" ) \
      && [[ -s "$dest/$file.partial" ]] && mv -f -- "$dest/$file.partial" "$dest/$file"; then
     written=true
   fi
+  trap - INT TERM; eval "$prev_traps"
   docker exec -u "$WS_USER" "$CONTAINER" devdb autostart >/dev/null 2>&1 || true   # reanuda BD con autostart (también si falló)
   if [[ "$written" != true ]]; then
     rm -f -- "$dest/$file.partial"
@@ -126,6 +135,8 @@ restore() {
   if [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" == true ]]; then
     was_running=true; info "Deteniendo el workspace para restaurar sin escrituras en curso..."
     compose stop "$WS_SERVICE" >/dev/null
+    # shellcheck disable=SC2034  # lo lee die (lib/common.sh)
+    DIE_HOOK=restore_restart_workspace   # si algo falla de acá en adelante, no queda detenido
   fi
   info "Respaldo de seguridad del estado actual..."
   backup --no-rotate          # rotar aquí podría borrar justo el respaldo que se va a restaurar
@@ -139,12 +150,21 @@ restore() {
       extract_backup "$safety" "${svols[@]}" \
         || warn "Tampoco se pudo volver atrás. Respaldo de seguridad: $safety"
     fi
+    # shellcheck disable=SC2034  # lo lee die (lib/common.sh)
+    DIE_HOOK=""
     if [[ "$was_running" == true ]]; then info "Arrancando el workspace..."; compose start "$WS_SERVICE" >/dev/null; fi
     die "No se pudo restaurar desde $(basename "$file")."
   fi
 
+  # shellcheck disable=SC2034  # lo lee die (lib/common.sh)
+  DIE_HOOK=""
   if [[ "$was_running" == true ]]; then info "Arrancando el workspace..."; compose start "$WS_SERVICE" >/dev/null; fi
   info "Restauración lista desde $(basename "$file")."
+}
+
+restore_restart_workspace() {   # DIE_HOOK de restore: el workspace estaba corriendo y se detuvo para restaurar
+  warn "Se vuelve a arrancar el workspace (no se restauró nada)."
+  compose start "$WS_SERVICE" >/dev/null
 }
 
 extract_backup() {   # extract_backup ARCHIVO VOL...: vacía esos volúmenes y extrae ARCHIVO (ruta absoluta) en ellos
