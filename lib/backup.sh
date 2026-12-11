@@ -136,7 +136,7 @@ restore() {
     was_running=true; info "Deteniendo el workspace para restaurar sin escrituras en curso..."
     compose stop "$WS_SERVICE" >/dev/null
     # shellcheck disable=SC2034  # lo lee die (lib/common.sh)
-    DIE_HOOK=restore_restart_workspace   # si algo falla de acá en adelante, no queda detenido
+    DIE_HOOK=restore_restart_workspace   # si algo termina con die de acá en adelante, no queda detenido (una señal no lo cubre)
   fi
   info "Respaldo de seguridad del estado actual..."
   backup --no-rotate          # rotar aquí podría borrar justo el respaldo que se va a restaurar

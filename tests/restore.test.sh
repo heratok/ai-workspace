@@ -377,6 +377,43 @@ t_restore_restarts_the_workspace_when_the_safety_backup_fails() {
   assert_has "vuelve a arrancar el workspace" "$(calls | grep '^compose' | tail -n1)" "start"
 }
 
+t_restore_restarts_exactly_once_when_the_safety_backup_fails() {   # S1: sin doble arranque
+  load_setup; echo true > "$SB/fake/running"; : > "$SB/fake/fail_backup"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"; ( restore --yes ) >/dev/null 2>&1
+  assert_eq "un solo stop" 1 "$(calls | grep -c '^compose .*stop' || true)"
+  assert_eq "un solo start" 1 "$(calls | grep -c '^compose .*start' || true)"
+}
+
+t_restore_does_not_start_a_workspace_that_was_not_running() {   # S1: DIE_HOOK solo si se detuvo
+  load_setup; echo false > "$SB/fake/running"; : > "$SB/fake/fail_backup"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"; ( restore --yes ) >/dev/null 2>&1
+  assert_eq "no detiene ni arranca" "" "$(calls | grep -E 'compose .*(stop|start)' || true)"
+}
+
+t_a_later_die_after_a_successful_restore_does_not_restart() {   # S1: DIE_HOOK no queda pegado
+  load_setup; echo true > "$SB/fake/running"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  restore --yes >/dev/null 2>&1
+  ( die "fallo posterior" ) >/dev/null 2>&1
+  assert_eq "sigue habiendo un solo arranque" 1 "$(calls | grep -c '^compose .*start' || true)"
+}
+
+t_backup_does_not_wait_when_the_second_is_free() {   # S2: solo espera si hay colisión
+  load_setup; : > "$SB/slept"
+  date() { echo 20260101-120000; }; sleep() { echo x >> "$SB/slept"; }
+  backup >/dev/null 2>&1
+  assert_eq "no espera" 0 "$(wc -l < "$SB/slept" | tr -d ' ')"
+  assert_eq "un respaldo" 1 "$(cd "$BK" && ls -- ai-workspace-*.tar.gz 2>/dev/null | wc -l | tr -d ' ')"
+}
+
+t_backup_restores_the_callers_int_and_term_traps() {   # S4: trampas del llamador intactas
+  load_setup; local before after
+  trap 'echo CALLER-INT' INT; trap 'echo CALLER-TERM' TERM; before="$(trap -p INT TERM)"
+  backup >/dev/null 2>&1; after="$(trap -p INT TERM)"; trap - INT TERM
+  assert_eq "INT/TERM del llamador intactas" "$before" "$after"
+  assert_lacks "sin trampa del respaldo" "$after" "Respaldo interrumpido"
+}
+
 # ------------------------------------------------- rotación de logs/respaldos (keep_newest) en modo estricto
 # Hallado probando el upgrade real: "ls" sale con error si no hay archivos que coincidan y, con pipefail + trap ERR,
 # eso abortaba "clean" (p. ej. "upgrade --foreground" con la carpeta logs/ vacía). Ya fallaba en el monolito viejo.
@@ -414,7 +451,10 @@ for t in t_latest_backup_picks_newest_by_timestamp t_latest_backup_ignores_other
          t_restore_stops_and_restarts_a_running_workspace t_restore_leaves_a_stopped_workspace_stopped \
          t_restore_refuses_invalid_archive_before_touching_anything t_restore_rejects_unknown_option \
          t_restore_does_not_rotate_away_the_archive_it_restores t_restore_accepts_a_relative_path \
-         t_restore_puts_the_safety_backup_back_when_extraction_fails t_restore_restarts_the_workspace_when_the_safety_backup_fails t_keep_newest_survives_a_directory_without_matching_files t_keep_newest_still_deletes_the_oldest_files; do
+         t_restore_puts_the_safety_backup_back_when_extraction_fails t_restore_restarts_the_workspace_when_the_safety_backup_fails \
+         t_restore_restarts_exactly_once_when_the_safety_backup_fails t_restore_does_not_start_a_workspace_that_was_not_running \
+         t_a_later_die_after_a_successful_restore_does_not_restart t_backup_does_not_wait_when_the_second_is_free \
+         t_backup_restores_the_callers_int_and_term_traps t_keep_newest_survives_a_directory_without_matching_files t_keep_newest_still_deletes_the_oldest_files; do
   run "$t"
 done
 
