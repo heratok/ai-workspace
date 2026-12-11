@@ -1,0 +1,28 @@
+# Feature: robustness-advisories (verifier advisories left by priority 1/2)
+Branch: fix/robustness-advisories · Runner: bash tests/run-all.sh (Linux, debian:13-slim + git, uid 1000 with passwd entry; entrypoint tests need Docker + image) · Delivery: one PR, one commit per unit; backup/restore units are high risk (item 1, stored data) -> independent verify.
+
+## Specs
+Source: `odd/tasks/priority3-backlog.md`, "Advisories left by the priority 1/2 verifiers" (quoted verbatim).
+- S1 "Failure of the safety backup inside `restore` aborts with the workspace stopped" -> the workspace must not be left stopped when the safety backup fails.
+- S2 "backup names have 1 s resolution (same-second backup + restore collide)" -> two backups in the same second must not collide or overwrite each other.
+- S3 "`~/.ssh` as a regular file makes the container restart-loop" -> the container must boot.
+- S4 "a `.partial` survives a Ctrl+C" -> an interrupted backup leaves no `.partial`.
+- S5 "`op_lock` creates `logs/` (fails if a previous `sudo` run left it root-owned)".
+- S6 "with `install --alias X` the lock message names the previous instance name".
+- S7 "A signal before the entrypoint installs its trap, or sshd dying alone, still kills devdb."
+
+## Tasks
+- [x] T1 S1,S4 inline (79aec3d) — lib/backup.sh: restart the workspace when restore fails after stopping it; remove `.partial` and restart devdb on INT/TERM · tests/restore.test.sh · Risk item 1
+- [x] T2 S2 inline (79aec3d) — lib/backup.sh: never reuse an existing backup name (wait for the next second; name format unchanged so existing backups and consumers keep working) · tests/restore.test.sh · Risk item 1
+- [x] T3 S5,S6 inline (a2805fc) — lib/background.sh + setup.sh: clear error for an unwritable logs/; lock message uses the alias being installed · tests/lock.test.sh
+- [x] T4 S3,S7 worker (467f310) — entrypoint.sh: skip a non-directory ~/.ssh (and siblings) with a warning; trap before devdb starts and run shutdown when sshd exits · tests/entrypoint.test.sh (needs image)
+- [x] T5 verify — independent gentle-ai-verify for T1-T2 (item 1, L6), full run-all in Linux 24/24, shellcheck clean, PR
+
+## Log
+- L1 "ya hice el merge, y segui con los de robustes" (2026-12-11), following the proposal to continue with the robustness items of the backlog.
+- L2 Exploration map (gentle-ai-explore, 2026-12-11) confirmed all 7 defects with path:line evidence. Decision S2: keep `${AIWS_NAME}-YYYYMMDD-HHMMSS.tar.gz` (consumed by is_own_backup_name, latest_backup, rotate_backups, resolve_backup, docs and existing user backups) and wait for a free second instead of changing the format.
+- L3 T1+T2 (79aec3d): RED in debian:13-slim uid 1000 -> 5 fails (no .partial cleanup, no devdb autostart on SIGINT, same-second overwrite, no restart after safety-backup failure) -> GREEN restore 76/0, maintenance 60/0, lock 17/0. Mechanism: `die` runs a one-shot `DIE_HOOK` (lib/common.sh); restore sets it right after stopping the workspace. backup traps INT/TERM around tar and restores previous traps. shellcheck -x -S warning clean on changed files.
+- L4 T3 (a2805fc): RED lock.test.sh 4 fails (raw "Permission denied" from exec 9>>logs/.lock; message named ai-workspace instead of ai-workspace-foo) -> GREEN lock 24/0, instances 340/0, aiws 403/0, commands 35/0, restore 76/0; shellcheck clean. Non-root cannot create a root-owned file, so the test uses a read-only logs/.lock (same failure). install --alias X pre-resolves the name in a subshell (instance_names has side effects) before op_lock.
+- L5 T4 S3,S7 (`bash tests/entrypoint.test.sh`, real Docker; `AIWS_TEST_IMAGE=ai-workspace:latest-smoke AIWS_TEST_REQUIRE=1`, `MSYS_NO_PATHCONV=1` from Git Bash because the suite passes repo paths as bind mounts): RED with the base entrypoint 50/4 — `~/.ssh` as a file gives `install: cannot create directory '/home/ai/.ssh': File exists` and the container does not come back after `docker restart`; killing sshd alone and `docker stop` during a slow (~10 s) autostart.d start (before the old trap point) leave no "Deteniendo bases de datos locales" and no "database system is shut down" in postgres.log. GREEN 58/0 with the fix; `bash -n entrypoint.sh` and `shellcheck -x -S warning entrypoint.sh tests/entrypoint.test.sh` clean. Mechanism: section 4 warns ("AVISO: ~/<d> no es una carpeta; se omite") and skips the file plus its subdirectories, and `chmod 700` only runs when `~/.ssh` is a directory (root never deletes, renames or chmods user content); `shutdown` is idempotent (`return`, no `exit`) and, together with `trap on_signal TERM INT`, is defined before devdb/autostart start, tolerating empty `SSHD_PID`/`HERDR_PID`; after `wait "$SSHD_PID"` the normal path calls `shutdown` and exits with sshd's code (a `docker stop` still exits 0 from the trap). Gotcha: a test that plants a script via `docker exec` needs `-i`; without it `cat >` writes an empty file and the test passes for the wrong reason (observed, then fixed).
+- L6 Independent verify (gentle-ai-verify, 2026-12-11) for T1-T2: S1 met (advisory A1: a signal during extract_backup still leaves the workspace stopped, pre-existing; comment corrected), S2 met (A2: a clock that never advances would loop forever, not reachable), S4 met; baseline 5e7038a fails the same probes. A3 test hardening applied in 1cb6096 (single restart, no hook when not running, no hook leak, no idle wait, caller traps kept): restore 84/0.
+- L7 Known limit (T4): bash defers a TERM until a foreground child ends, so a slow autostart.d start (up to 90 s) can still exceed the 30 s stop grace; `sshd -t` failing aborts boot after devdb started (set -e, no shutdown). Both outside S3/S7.
