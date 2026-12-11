@@ -83,6 +83,17 @@ t_planted_symlinks_are_not_followed_by_root() {
   assert_has "avisa del enlace" "$(docker logs "$P-evil" 2>&1)" "enlace simbólico"
 }
 
+t_regular_file_ssh_does_not_block_boot() {   # ~/.ssh que es un archivo (no carpeta): el contenedor arranca igual
+  start_ws sshfile; wait_ready sshfile || { nok "el contenedor no arrancó"; return 0; }
+  as_ai sshfile 'rm -rf ~/.ssh && printf "no soy una carpeta\n" > ~/.ssh && chmod 600 ~/.ssh'
+  restart_ws sshfile || { nok "el contenedor no volvió a arrancar con ~/.ssh como archivo"; return 0; }
+  ok
+  assert_has "avisa del archivo" "$(docker logs "$P-sshfile" 2>&1)" "no es una carpeta"
+  assert_eq "root no lo borra ni lo pisa" "no soy una carpeta" "$(as_ai sshfile 'cat /home/ai/.ssh')"
+  assert_eq "sigue siendo del usuario" ai "$(owner sshfile /home/ai/.ssh)"
+  assert_eq "root no cambia sus permisos" 600 "$(docker exec "$P-sshfile" stat -c %a /home/ai/.ssh)"
+}
+
 t_sshd_forwarding_is_restricted() {
   start_ws sshd; wait_ready sshd || { nok "el contenedor no arrancó"; return 0; }
   local cfg k; cfg="$(docker exec "$P-sshd" /usr/sbin/sshd -T 2>/dev/null)"
@@ -107,6 +118,49 @@ t_stop_shuts_down_devdb_cleanly() {          # docker stop: PostgreSQL y Redis s
   local d=/home/ai/.local/share/devdb
   assert_has "PostgreSQL se apagó limpio" "$(docker cp "$P-db:$d/postgres.log" - 2>/dev/null | tar -xO)" "database system is shut down"
   assert_has "Redis se apagó limpio" "$(docker cp "$P-db:$d/redis.log" - 2>/dev/null | tar -xO)" "ready to exit"
+}
+
+t_sshd_death_shuts_down_devdb() {   # si sshd muere solo, las bases locales se paran limpias antes de salir
+  start_ws sshdgone -e HERDR_AUTOSTART=false; wait_ready sshdgone || { nok "el contenedor no arrancó"; return 0; }
+  as_ai sshdgone 'devdb install postgres 17 && devdb start postgres' >/dev/null 2>&1 \
+    || { nok "devdb no pudo instalar o iniciar PostgreSQL"; return 0; }
+  docker exec "$P-sshdgone" pkill -TERM -x sshd >/dev/null 2>&1 || nok "no se pudo terminar sshd"
+  local i
+  for ((i = 0; i < 60; i++)); do
+    [[ "$(docker inspect -f '{{.State.Running}}' "$P-sshdgone" 2>/dev/null)" == false ]] && break
+    sleep 1
+  done
+  assert_eq "el contenedor termina solo" false "$(docker inspect -f '{{.State.Running}}' "$P-sshdgone" 2>/dev/null)"
+  assert_has "para lo demás" "$(docker logs "$P-sshdgone" 2>&1)" "Deteniendo bases de datos locales"
+  assert_has "PostgreSQL se apagó limpio" "$(docker cp "$P-sshdgone:/home/ai/.local/share/devdb/postgres.log" - 2>/dev/null | tar -xO)" \
+    "database system is shut down"
+}
+
+t_stop_during_a_slow_autostart_shuts_down_devdb() {   # TERM antes de la vieja trampa: las bases se paran limpias igual
+  start_ws slowstop -e HERDR_AUTOSTART=false; wait_ready slowstop || { nok "el contenedor no arrancó"; return 0; }
+  as_ai slowstop 'devdb install postgres 17 && devdb enable postgres' >/dev/null 2>&1 \
+    || { nok "devdb no pudo instalar PostgreSQL"; return 0; }
+  # Un start lento (~10 s) que marca cuándo empezó: docker stop llega mientras corre
+  docker exec -i -u ai "$P-slowstop" sh -c 'mkdir -p ~/.config/ai-workspace/autostart.d \
+    && cat > ~/.config/ai-workspace/autostart.d/10-slow \
+    && chmod 755 ~/.config/ai-workspace/autostart.d/10-slow' <<'EOF'
+#!/bin/sh
+if [ "$1" = start ]; then
+  touch /home/ai/autostart-slow
+  sleep 10
+fi
+EOF
+  docker restart "$P-slowstop" >/dev/null
+  local i
+  for ((i = 0; i < 120; i++)); do
+    as_ai slowstop 'test -f /home/ai/autostart-slow' >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  docker stop -t 30 "$P-slowstop" >/dev/null
+  local code; code="$(docker inspect -f '{{.State.ExitCode}}' "$P-slowstop")"
+  if [[ "$code" == 137 ]]; then nok "el contenedor murió por SIGKILL (137)"; else ok; fi
+  assert_has "PostgreSQL se apagó limpio" "$(docker cp "$P-slowstop:/home/ai/.local/share/devdb/postgres.log" - 2>/dev/null | tar -xO)" \
+    "database system is shut down"
 }
 
 herdr_status() { as_ai "$1" 'herdr status server 2>&1' | sed -n 's/^status: //p'; }
@@ -226,8 +280,11 @@ t_agent_cli_sync_without_network_does_not_block_boot() {   # ws-tools sync va en
   assert_has "el arranque lo anuncia" "$(docker logs "$P-offline" 2>&1)" "ws-tools sync"
 }
 
-for t in t_fresh_home_gets_install_dirs_owned_by_ai t_planted_symlinks_are_not_followed_by_root t_sshd_forwarding_is_restricted \
-         t_stop_shuts_down_devdb_cleanly t_herdr_server_starts_with_the_container t_herdr_autostart_can_be_disabled \
+for t in t_fresh_home_gets_install_dirs_owned_by_ai t_planted_symlinks_are_not_followed_by_root \
+         t_regular_file_ssh_does_not_block_boot t_sshd_forwarding_is_restricted \
+         t_stop_shuts_down_devdb_cleanly t_sshd_death_shuts_down_devdb \
+         t_stop_during_a_slow_autostart_shuts_down_devdb \
+         t_herdr_server_starts_with_the_container t_herdr_autostart_can_be_disabled \
          t_self_updating_tools_get_a_user_copy t_user_tool_copy_is_kept_unless_the_image_is_newer \
          t_user_tool_versions_compare_prereleases_and_unreadable_copies t_broken_user_tool_copy_cannot_block_boot \
          t_autostart_survives_restart_and_stops_cleanly t_broken_autostart_script_cannot_block_boot \

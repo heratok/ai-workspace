@@ -6,7 +6,12 @@
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_off=$'\e[0m'
 info() { echo "${c_ok}==>${c_off} $*"; }
 warn() { echo "${c_warn}[aviso]${c_off} $*" >&2; }
-die()  { echo "${c_err}[error]${c_off} $*" >&2; exit 1; }
+# DIE_HOOK: función que die ejecuta una sola vez antes de salir (p. ej. restore vuelve a arrancar el workspace)
+die()  {
+  echo "${c_err}[error]${c_off} $*" >&2
+  if [[ -n "${DIE_HOOK:-}" ]]; then local h="$DIE_HOOK"; DIE_HOOK=""; "$h" || true; fi
+  exit 1
+}
 trap 'die "falló en la línea $LINENO: $BASH_COMMAND"' ERR
 
 compose() {

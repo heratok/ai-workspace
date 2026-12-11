@@ -129,8 +129,17 @@ main() {
   fi
 
   # Los comandos que modifican la instancia no corren a la vez (lib/background.sh: op_lock)
+  # "install --alias X" se nombra como la instancia X (bind_alias corre después del bloqueo)
+  local lock_name="" i j
+  if [[ "$cmd" == install ]]; then
+    for ((i = 1; i < $#; i++)); do
+      j=$((i + 1))
+      if [[ "${!i}" == --alias ]]; then lock_name="$(instance_names "${!j}" 2>/dev/null && echo "$AIWS_NAME")" || lock_name=""; fi
+    done
+  fi
   case "$cmd" in
-    install|update|upgrade|self-update|rollback|clean|components|migrate|add-key|backup|restore|tools|uninstall|purge|down) op_lock ;;
+    install) op_lock "$lock_name" ;;
+    update|upgrade|self-update|rollback|clean|components|migrate|add-key|backup|restore|tools|uninstall|purge|down) op_lock ;;
     resources) if [[ $# -gt 0 ]]; then op_lock; fi ;;   # sin opciones solo muestra
   esac
 

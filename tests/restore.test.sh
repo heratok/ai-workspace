@@ -37,6 +37,7 @@ case "${1:-}" in
                 for ((i=0; i<${#args[@]}; i++)); do
                   if [[ "${args[i]}" == czf && "${args[i+1]}" == - ]]; then
                     if [[ -e "$F/fail_backup" ]]; then printf 'a medias'; echo "tar: error simulado" >&2; exit 2; fi
+                    if [[ -e "$F/interrupt" ]]; then printf 'a medias'; kill -INT 0; sleep 2; exit 130; fi   # Ctrl+C
                     tar czf - -C "$F/tree" .
                   fi
                   [[ "${args[i]}" == -v && "${args[i+1]}" == *:/b:ro ]] && host="${args[i+1]%:/b:ro}"
@@ -198,6 +199,32 @@ t_backup_failure_leaves_no_valid_archive_and_restarts_devdb() {   # S5
   assert_has "reanuda las BD locales" "$(calls | grep '^exec' | tail -n1)" "devdb autostart"
 }
 
+t_backup_interrupted_leaves_no_partial_and_restarts_devdb() {   # Ctrl+C: SIGINT a todo el grupo de procesos
+  command -v setsid >/dev/null 2>&1 || { echo "    (omitida: sin setsid)"; return 0; }
+  load_setup
+  : > "$SB/fake/interrupt"
+  SB="$SB" setsid -w bash -c 'source "$SB/repo/setup.sh"; backup' </dev/null >/dev/null 2>&1
+  local rc=$?
+  (( rc != 0 )) && ok || nok "backup interrumpido debía terminar con error"
+  assert_eq "sin .partial" "" "$(cd "$BK" && ls -- *.partial 2>/dev/null)"
+  assert_eq "ningún respaldo" "" "$(latest_backup)"
+  assert_has "reanuda las BD locales" "$(calls | grep '^exec' | tail -n1)" "devdb autostart"
+}
+
+t_backup_never_overwrites_a_backup_from_the_same_second() {
+  load_setup
+  local old="$BK/ai-workspace-20260101-100000.tar.gz" before
+  mk_archive "$old"; before="$(sha256sum < "$old")"
+  # las dos primeras llamadas a date caen en el segundo del respaldo que ya existe
+  date() { local n; n="$(cat "$SB/dates" 2>/dev/null || echo 0)"; echo $((n + 1)) > "$SB/dates"
+           if (( n < 2 )); then echo 20260101-100000; else echo 20260101-100001; fi; }
+  sleep() { :; }
+  backup >/dev/null 2>&1
+  assert_eq "el respaldo anterior no cambia" "$before" "$(sha256sum < "$old")"
+  assert_eq "el nuevo usa el segundo siguiente" "$BK/ai-workspace-20260101-100001.tar.gz" "$LAST_BACKUP"
+  assert_ok "el nuevo es válido" validate_backup "$LAST_BACKUP"
+}
+
 t_backup_still_rotates_to_backup_keep() {   # comportamiento previo: "backup" rota a BACKUP_KEEP
   load_setup
   # shellcheck disable=SC2034  # lo lee backup
@@ -339,6 +366,54 @@ t_restore_puts_the_safety_backup_back_when_extraction_fails() {
   assert_has "vuelve a arrancar el workspace" "$(calls | tail -n1)" "start"
 }
 
+t_restore_restarts_the_workspace_when_the_safety_backup_fails() {
+  load_setup
+  echo true > "$SB/fake/running"; : > "$SB/fake/fail_backup"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( restore --yes ) >/dev/null 2>&1
+  local rc=$?
+  (( rc != 0 )) && ok || nok "debía terminar con error"
+  assert_eq "no extrae nada" 0 "$(calls | grep -c 'xzf' || true)"
+  assert_has "vuelve a arrancar el workspace" "$(calls | grep '^compose' | tail -n1)" "start"
+}
+
+t_restore_restarts_exactly_once_when_the_safety_backup_fails() {   # S1: sin doble arranque
+  load_setup; echo true > "$SB/fake/running"; : > "$SB/fake/fail_backup"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"; ( restore --yes ) >/dev/null 2>&1
+  assert_eq "un solo stop" 1 "$(calls | grep -c '^compose .*stop' || true)"
+  assert_eq "un solo start" 1 "$(calls | grep -c '^compose .*start' || true)"
+}
+
+t_restore_does_not_start_a_workspace_that_was_not_running() {   # S1: DIE_HOOK solo si se detuvo
+  load_setup; echo false > "$SB/fake/running"; : > "$SB/fake/fail_backup"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"; ( restore --yes ) >/dev/null 2>&1
+  assert_eq "no detiene ni arranca" "" "$(calls | grep -E 'compose .*(stop|start)' || true)"
+}
+
+t_a_later_die_after_a_successful_restore_does_not_restart() {   # S1: DIE_HOOK no queda pegado
+  load_setup; echo true > "$SB/fake/running"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  restore --yes >/dev/null 2>&1
+  ( die "fallo posterior" ) >/dev/null 2>&1
+  assert_eq "sigue habiendo un solo arranque" 1 "$(calls | grep -c '^compose .*start' || true)"
+}
+
+t_backup_does_not_wait_when_the_second_is_free() {   # S2: solo espera si hay colisión
+  load_setup; : > "$SB/slept"
+  date() { echo 20260101-120000; }; sleep() { echo x >> "$SB/slept"; }
+  backup >/dev/null 2>&1
+  assert_eq "no espera" 0 "$(wc -l < "$SB/slept" | tr -d ' ')"
+  assert_eq "un respaldo" 1 "$(cd "$BK" && ls -- ai-workspace-*.tar.gz 2>/dev/null | wc -l | tr -d ' ')"
+}
+
+t_backup_restores_the_callers_int_and_term_traps() {   # S4: trampas del llamador intactas
+  load_setup; local before after
+  trap 'echo CALLER-INT' INT; trap 'echo CALLER-TERM' TERM; before="$(trap -p INT TERM)"
+  backup >/dev/null 2>&1; after="$(trap -p INT TERM)"; trap - INT TERM
+  assert_eq "INT/TERM del llamador intactas" "$before" "$after"
+  assert_lacks "sin trampa del respaldo" "$after" "Respaldo interrumpido"
+}
+
 # ------------------------------------------------- rotación de logs/respaldos (keep_newest) en modo estricto
 # Hallado probando el upgrade real: "ls" sale con error si no hay archivos que coincidan y, con pipefail + trap ERR,
 # eso abortaba "clean" (p. ej. "upgrade --foreground" con la carpeta logs/ vacía). Ya fallaba en el monolito viejo.
@@ -369,13 +444,17 @@ for t in t_latest_backup_picks_newest_by_timestamp t_latest_backup_ignores_other
          t_validate_rejects_archive_without_instance_volumes t_validate_accepts_paths_containing_a_colon t_validate_checks_sha256_when_present \
          t_backup_writes_a_verifiable_checksum t_backup_streams_from_the_container_and_the_host_writes_the_file \
          t_backup_is_atomic_on_success t_backup_failure_leaves_no_valid_archive_and_restarts_devdb \
+         t_backup_interrupted_leaves_no_partial_and_restarts_devdb t_backup_never_overwrites_a_backup_from_the_same_second \
          t_backup_still_rotates_to_backup_keep t_backup_rotation_never_touches_another_instance t_backup_rotates_checksums_with_their_archives \
          t_restore_replaces_volumes_from_the_archive t_restore_takes_a_safety_backup_first \
          t_restore_aborts_when_not_confirmed t_restore_with_yes_does_not_prompt \
          t_restore_stops_and_restarts_a_running_workspace t_restore_leaves_a_stopped_workspace_stopped \
          t_restore_refuses_invalid_archive_before_touching_anything t_restore_rejects_unknown_option \
          t_restore_does_not_rotate_away_the_archive_it_restores t_restore_accepts_a_relative_path \
-         t_restore_puts_the_safety_backup_back_when_extraction_fails t_keep_newest_survives_a_directory_without_matching_files t_keep_newest_still_deletes_the_oldest_files; do
+         t_restore_puts_the_safety_backup_back_when_extraction_fails t_restore_restarts_the_workspace_when_the_safety_backup_fails \
+         t_restore_restarts_exactly_once_when_the_safety_backup_fails t_restore_does_not_start_a_workspace_that_was_not_running \
+         t_a_later_die_after_a_successful_restore_does_not_restart t_backup_does_not_wait_when_the_second_is_free \
+         t_backup_restores_the_callers_int_and_term_traps t_keep_newest_survives_a_directory_without_matching_files t_keep_newest_still_deletes_the_oldest_files; do
   run "$t"
 done
 

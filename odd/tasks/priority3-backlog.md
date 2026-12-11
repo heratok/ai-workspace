@@ -56,6 +56,8 @@ Each item names its evidence; re-check it before starting, the code may have mov
   `rewrite_file` in `update-pins.sh` not atomic. Migrations are recorded per folder, not per server.
 
 ## Advisories left by the priority 1/2 verifiers
+Resolved 2026-12-11 in `odd/tasks/robustness-advisories.md` (S1-S7, branch fix/robustness-advisories);
+remaining known limits are listed there (L6, L7).
 - Failure of the safety backup inside `restore` aborts with the workspace stopped; backup names have
   1 s resolution (same-second backup + restore collide); `~/.ssh` as a regular file makes the
   container restart-loop; a `.partial` survives a Ctrl+C.
