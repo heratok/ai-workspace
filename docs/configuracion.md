@@ -139,12 +139,17 @@ Una versión fijada distinta de la del repo hace que la imagen se construya en t
 |----------|----------|
 | `CLAUDE_CODE_VERSION`, `PI_VERSION`, `OPENCODE_VERSION`, `PNPM_VERSION` | CLIs de npm |
 | `PLAYWRIGHT_VERSION`, `PLAYWRIGHT_CLI_VERSION`, `PLAYWRIGHT_MCP_VERSION` | Playwright y sus CLIs |
-| `UV_VERSION`, `MISE_VERSION`, `TS_IMAGE_TAG` | `uv`, `mise` y la imagen de Tailscale |
-| `HERDR_VERSION`, `HERDR_SHA256_AMD64`, `HERDR_SHA256_ARM64` | Binario de Herdr y el SHA-256 con el que se verifica |
-| `DOPPLER_VERSION` | Doppler (release de GitHub, verificada con su `checksums.txt`; ya no se instala del repo apt) |
-| `GENTLE_AI_VERSION` | Gentle AI (se verifica con el `checksums.txt` de su release) |
+| `UV_VERSION`, `TS_IMAGE_TAG` | Etiqueta de la imagen de `uv` y de la de Tailscale |
+| `MISE_VERSION`, `MISE_SHA256_AMD64`, `MISE_SHA256_ARM64` | `mise`: binario de la release fijada y el SHA-256 de cada arquitectura |
+| `HERDR_VERSION`, `HERDR_SHA256_AMD64`, `HERDR_SHA256_ARM64` | Herdr: binario de la release y el SHA-256 de cada arquitectura |
+| `GENTLE_AI_VERSION`, `GENTLE_AI_SHA256_AMD64`, `GENTLE_AI_SHA256_ARM64` | Gentle AI: tarball de la release y el SHA-256 de cada arquitectura |
+| `DOPPLER_VERSION`, `DOPPLER_SHA256_AMD64`, `DOPPLER_SHA256_ARM64` | Doppler CLI: tarball de la release y el SHA-256 de cada arquitectura (ya no se instala del repo apt) |
 
-Herdr, Gentle AI y Doppler ya no se instalan ejecutando un script descargado en el momento: el build baja el binario de esa versión y comprueba su checksum. **No cambies a mano** los checksums de Herdr: usa `./setup.sh tools` (en un servidor) o `scripts/update-pins.sh` (en el repo), que mantienen la versión y sus checksums consistentes y los calculan solos.
+`mise`, Herdr, Gentle AI y Doppler no se instalan ejecutando un script descargado en el momento: el build baja el archivo de esa release (`mise-*-linux-*`, `herdr-linux-*`, `gentle-ai_*`, `doppler_*`) y comprueba el SHA-256 de su arquitectura con `sha256sum -c`. **No cambies a mano** una versión ni sus checksums: usa `./setup.sh tools` (en un servidor) o `scripts/update-pins.sh` (en el repo), que mantienen la versión y sus dos SHA juntos y los calculan solos desde GitHub.
+
+**Claves de los repos apt.** Las claves de GitHub CLI, PostgreSQL (PGDG) y Microsoft también se comprueban: el build descarga cada una y compara su huella (`gpg --show-keys --with-colons`) con la fijada en el `Dockerfile`; si no coincide, el build falla y muestra las dos huellas. No son variables del `.env` a propósito (un servidor no debe poder cambiar el valor que protege el build): si el proveedor rota su clave, se actualiza la huella en el `Dockerfile` en un PR.
+
+**Imágenes base.** La base (`debian:13-slim`) y la de SQL Server (`mcr.microsoft.com/mssql/server`) van fijadas por digest (`…@sha256:…`), así que no flotan: Dependabot actualiza el digest en sus PR semanales (`.github/dependabot.yml`), y un salto de versión mayor de Debian se sigue migrando a propósito (`odd/tasks/debian-13-migration.md`). `uv` es la excepción: va con su etiqueta (`UV_VERSION`) y sin digest, porque con digest mandaría el digest y un `UV_VERSION` fijado en el `.env` de un servidor dejaría de aplicarse en silencio. Si fijas otra imagen de SQL Server en `MSSQL_IMAGE_TAG`, pon la referencia completa con su digest (el valor por defecto lo incluye).
 
 En Herdr, mise, Gentle AI y Doppler la versión y sus dos checksums (`_SHA256_AMD64`/`_SHA256_ARM64`) son **un solo grupo**: el build usa la versión y el SHA que le pasan juntos, así que una versión distinta en el `.env` sin sus dos checksums haría fallar el build en `sha256sum -c` (y el `./setup.sh update` no terminaría). Si un `.env` viejo trae ese grupo incompleto, la migración `006` quita la versión y sus checksums y el servidor vuelve a la versión que fija el repo (avisa al hacerlo); para usar otra, pídenla con `./setup.sh tools`, que escribe el grupo completo.
 
