@@ -128,6 +128,18 @@ t_newer_prerelease_pin_upgrades_older_prerelease() {   # 1.6.0-rc.1 < 1.6.0-rc.2
   assert_eq "versión" 1.6.0-rc.2 "$(version_of @earendil-works/pi-coding-agent)"
 }
 
+t_entrypoint_newer_orders_prereleases() {   # entrypoint.sh 4a lleva su propia copia de newer() dentro de bash -c
+  local fn; fn="$(sed -n '/^    newer() {/,/^    }$/p' "$ROOT/entrypoint.sh")"
+  [[ -n "$fn" ]] || { nok "no se encontró newer() en entrypoint.sh"; return; }
+  eval "$fn"
+  local c
+  for c in "1.6.0-rc.2 1.6.0-rc.1 0" "1.6.0-rc.1 1.6.0-rc.2 1" "1.6.0 1.6.0-rc.2 0" "1.6.0-rc.2 1.6.0 1" \
+           "1.10.0 1.9.0 0" "1.9.0 1.10.0 1" "1.6.0 1.6.0 1" "1.6.0-rc.1 1.6.0-rc.1 1"; do
+    set -- $c
+    newer "$1" "$2"; assert_eq "newer $1 $2" "$3" "$?"
+  done
+}
+
 t_missing_launcher_is_reinstalled() {   # el paquete está pero ~/.npm-global/bin/<cli> se borró
   sandbox launcher "claude|@anthropic-ai/claude-code|2.1.296"
   installed @anthropic-ai/claude-code 2.1.296
@@ -246,7 +258,7 @@ for t in t_browsers_are_downloaded_to_the_user_cache t_without_browsers_lock_no_
          t_browser_download_failure_is_logged t_rejects_malformed_browser_names t_status_lists_downloaded_browsers \
          t_rejects_unknown_action t_missing_lock_is_a_no_op t_installs_missing_tools_at_the_pinned_version \
          t_up_to_date_tools_are_not_reinstalled t_older_tools_are_upgraded_to_the_pin t_newer_user_version_is_kept \
-         t_newer_prerelease_pin_upgrades_older_prerelease t_missing_launcher_is_reinstalled \
+         t_newer_prerelease_pin_upgrades_older_prerelease t_entrypoint_newer_orders_prereleases t_missing_launcher_is_reinstalled \
          t_broken_install_is_reinstalled t_latest_pin_only_installs_when_missing t_one_failure_does_not_stop_the_others \
          t_rejects_malformed_lock_lines t_status_lists_each_tool_state t_concurrent_sync_waits_for_the_lock; do
   run "$t"
