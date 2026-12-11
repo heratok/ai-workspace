@@ -18,7 +18,7 @@ Si cambias una variable de la imagen (`NODE_*`, `NPM_*`, `INSTALL_*`, `PG_*`, `U
 | `TS_AUTHKEY` | *(vacía)* | Auth key de Tailscale (`tskey-auth-...`), **de un solo uso y de vida corta**. Si está vacía, el script la pide o da un link de login. Se borra del `.env` tras registrar el nodo y los contenedores se recrean para que desaparezca del todo (ver [Auth key de Tailscale](#auth-key-de-tailscale)); solo vuelve a pedirse si borras el volumen `ai_ts_state` |
 | `TS_HOSTNAME` | `ai-workspace` (con alias: `ai-workspace-<alias>`) | Nombre del equipo en la tailnet (y en MagicDNS) |
 | `TS_EXTRA_ARGS` | *(vacía)* | Argumentos extra de `tailscale up`, por ejemplo `--advertise-tags=tag:ai-workspace` |
-| `TS_IMAGE_TAG` | `stable` | Versión de la imagen `tailscale/tailscale`. Fíjala (p. ej. `v1.90.0`) si quieres que nada cambie solo |
+| `TS_IMAGE_TAG` | `v1.104.1` | Versión de la imagen `tailscale/tailscale` (fijada en el repo; se sube con `./setup.sh tools`). Ponla en el `.env` solo si necesitas otra |
 | `DNS_SERVER` | `1.1.1.1` | DNS que usan los contenedores para salir a internet |
 | `TZ` | `America/Bogota` | Zona horaria de los servicios |
 
@@ -65,7 +65,7 @@ Crea la clave **de un solo uso** (*Reusable: no*), con caducidad corta (24 h: lo
 La clave se pasa al contenedor como variable de entorno, así que **`docker inspect` la muestra en claro** mientras ese contenedor exista: borrarla del `.env` no la quita del contenedor ya creado. `setup.sh` lo hace al terminar el registro (la quita del `.env` y recrea los contenedores) y entonces desaparece del entorno. Para comprobarlo o limpiarlo a mano, desde la carpeta del repo:
 
 ```bash
-docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' ai-workspace-ts | grep TS_AUTHKEY   # no debe mostrar nada
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' ai-workspace-ts | grep -E '^TS_AUTHKEY=.+'   # no debe mostrar nada (vacía está bien)
 # Si la muestra: deja TS_AUTHKEY vacía en el .env y recrea (el workspace comparte la red del sidecar)
 docker compose up -d --force-recreate
 ```

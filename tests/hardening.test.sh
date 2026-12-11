@@ -96,6 +96,17 @@ t_docs_recommend_a_one_off_key() {            # reusable ya no: una clave de un 
   assert_has "configuracion.md: cómo quitarla del contenedor" "$conf" "up -d --force-recreate"
 }
 
+t_docs_inspect_check_ignores_an_empty_key() {   # compose declara siempre TS_AUTHKEY (vacía): hay que buscar un valor
+  assert_has "compose declara TS_AUTHKEY siempre" "$(service_block $TS)" 'TS_AUTHKEY: ${TS_AUTHKEY:-}'
+  assert_has "configuracion.md: la comprobación busca un valor" "$(cat "$ROOT/docs/configuracion.md")" "grep -E '^TS_AUTHKEY=.+'"
+}
+
+t_docs_ts_image_tag_default_matches_compose() {
+  local pin; pin="$(sed -n 's|.*tailscale/tailscale:\${TS_IMAGE_TAG:-\([^}]*\)}.*|\1|p' "$COMPOSE")"
+  [[ -n "$pin" ]] && ok || nok "no encontré el valor por defecto de TS_IMAGE_TAG en el compose"
+  assert_has "configuracion.md: TS_IMAGE_TAG por defecto" "$(grep '^| `TS_IMAGE_TAG`' "$ROOT/docs/configuracion.md")" "| \`$pin\` |"
+}
+
 t_sshd_allows_only_local_forwarding() {      # ssh -L (OAuth) sí; agente, -R, sockets y túneles no
   local conf="$ROOT/config/sshd-ai-workspace.conf" k got
   for k in "AllowAgentForwarding no" "AllowTcpForwarding local" "AllowStreamLocalForwarding no" "PermitTunnel no"; do
@@ -124,7 +135,7 @@ for t in t_drops_all_capabilities t_adds_only_the_measured_capabilities t_sshd_c
          t_tailscale_drops_all_capabilities t_tailscale_adds_only_the_measured_capabilities \
          t_tailscale_keeps_no_new_privileges t_tailscale_has_no_dangerous_privileges \
          t_tailscale_limits_memory_and_pids t_tailscale_keeps_kernel_mode_and_tun \
-         t_docs_recommend_a_one_off_key; do
+         t_docs_recommend_a_one_off_key t_docs_inspect_check_ignores_an_empty_key t_docs_ts_image_tag_default_matches_compose; do
   run "$t"
 done
 
