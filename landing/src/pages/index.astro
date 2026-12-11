@@ -110,7 +110,7 @@ const comandos = [
   ['doctor', 'Diagnóstico de herramientas y permisos'],
 ];
 ---
-<Base title="Arquitectura ai-workspace">
+<Base title="Arquitectura ai-workspace" description="Cómo está armado ai-workspace: un entorno de desarrollo en Docker al que solo se entra por Tailscale, con usuario sin root, volúmenes persistentes y actualizaciones reversibles.">
   <div class="fondo" aria-hidden="true"><div class="rejilla"></div><div class="orbe o1"></div><div class="orbe o2"></div></div>
 
   <main id="top">
@@ -157,14 +157,14 @@ const comandos = [
     <section id="ciclo" class="wrap bloque">
       <header class="cab rv"><span class="num mono">02</span><h2>Ciclo de vida</h2>
         <p>Cada instancia se opera con <code>setup.sh</code> desde su carpeta. Primero instala desde el servidor y luego el contenedor se prepara solo en cada arranque.</p></header>
-      <div class="tabs rv" role="tablist">
-        <button role="tab" aria-selected="true" data-tab="instalar"><code>./setup.sh install</code><span>8 pasos</span></button>
-        <button role="tab" aria-selected="false" data-tab="arranque"><code>entrypoint.sh</code><span>7 pasos</span></button>
+      <div class="tabs rv" role="tablist" aria-label="Pasos de la instalación y del arranque">
+        <button role="tab" id="tab-instalar" aria-controls="panel-instalar" aria-selected="true" tabindex="0" data-tab="instalar"><code>./setup.sh install</code><span>8 pasos</span></button>
+        <button role="tab" id="tab-arranque" aria-controls="panel-arranque" aria-selected="false" tabindex="-1" data-tab="arranque"><code>entrypoint.sh</code><span>7 pasos</span></button>
       </div>
-      <ol class="pasos" data-panel="instalar">
+      <ol class="pasos" id="panel-instalar" role="tabpanel" aria-labelledby="tab-instalar" tabindex="0" data-panel="instalar">
         {instalar.map(([t, d], i) => (<li class="rv" style={`--d:${i * 50}ms`}><span class="n display">{String(i + 1).padStart(2, '0')}</span><h3>{t}</h3><p>{d}</p></li>))}
       </ol>
-      <ol class="pasos" data-panel="arranque" hidden>
+      <ol class="pasos" id="panel-arranque" role="tabpanel" aria-labelledby="tab-arranque" tabindex="0" data-panel="arranque" hidden>
         {arranque.map(([t, d], i) => (<li><span class="n display">{String(i + 1).padStart(2, '0')}</span><h3>{t}</h3><p>{d}</p></li>))}
       </ol>
     </section>
@@ -272,16 +272,34 @@ const comandos = [
 </Base>
 
 <script>
-  // Pestañas del ciclo de vida
-  const tabs = document.querySelectorAll<HTMLButtonElement>('[data-tab]');
-  tabs.forEach(b => b.addEventListener('click', () => {
-    tabs.forEach(x => x.setAttribute('aria-selected', String(x === b)));
+  // Pestañas del ciclo de vida (patrón WAI-ARIA tabs)
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+  const seleccionar = (b: HTMLButtonElement, enfocar = false) => {
+    tabs.forEach(x => {
+      const on = x === b;
+      x.setAttribute('aria-selected', String(on));
+      x.tabIndex = on ? 0 : -1;
+    });
     document.querySelectorAll<HTMLElement>('[data-panel]').forEach(p => {
       p.hidden = p.dataset.panel !== b.dataset.tab;
       if (!p.hidden) p.querySelectorAll('li').forEach((li, i) =>
         li.animate?.([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 400, delay: i * 40, easing: 'ease-out', fill: 'backwards' }));
     });
-  }));
+    if (enfocar) b.focus();
+  };
+  tabs.forEach((b, idx) => {
+    b.addEventListener('click', () => seleccionar(b));
+    b.addEventListener('keydown', e => {
+      let destino: HTMLButtonElement | undefined;
+      if (e.key === 'ArrowRight') destino = tabs[(idx + 1) % tabs.length];
+      else if (e.key === 'ArrowLeft') destino = tabs[(idx - 1 + tabs.length) % tabs.length];
+      else if (e.key === 'Home') destino = tabs[0];
+      else if (e.key === 'End') destino = tabs[tabs.length - 1];
+      if (!destino) return;
+      e.preventDefault();
+      seleccionar(destino, true);
+    });
+  });
 
   // Copiar comandos
   document.querySelectorAll<HTMLButtonElement>('[data-copiar]').forEach(b => b.addEventListener('click', async () => {

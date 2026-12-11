@@ -94,37 +94,55 @@ const nodos = {
     <p class="desliza">Desliza para ver todo →</p>
   </div>
 
-  <aside class="panel" aria-live="polite">
+  <aside class="panel">
     <p class="pista">Toca un bloque del diagrama</p>
-    <div class="chips" role="tablist">
-      {Object.entries(nodos).map(([k, n]) => <button class="chip" data-k={k} role="tab">{n.t}</button>)}
+    <div class="chips" role="tablist" aria-label="Bloques del diagrama">
+      {Object.entries(nodos).map(([k, n]) => (
+        <button class="chip" data-k={k} role="tab" id={`tab-${k}`} aria-controls={`panel-${k}`} aria-selected={k === 'ts' ? 'true' : 'false'} tabindex={k === 'ts' ? 0 : -1}>{n.t}</button>
+      ))}
     </div>
-    <div class="detalle">
-      <span class="tag mono" data-campo="tag">{nodos.ts.tag}</span>
-      <h3 data-campo="t">{nodos.ts.t}</h3>
-      <p class="sub" data-campo="s">{nodos.ts.s}</p>
-      <p data-campo="d">{nodos.ts.d}</p>
-    </div>
+    {Object.entries(nodos).map(([k, n]) => (
+      <div class="detalle" role="tabpanel" id={`panel-${k}`} aria-labelledby={`tab-${k}`} tabindex="0" hidden={k !== 'ts'}>
+        <span class="tag mono">{n.tag}</span>
+        <h3>{n.t}</h3>
+        <p class="sub">{n.s}</p>
+        <p>{n.d}</p>
+      </div>
+    ))}
   </aside>
 </div>
 
-<script define:vars={{ nodos }}>
+<script>
   const diag = document.querySelector('.diag');
-  const campos = diag.querySelectorAll('[data-campo]');
-  const elegir = k => {
-    const n = nodos[k];
-    campos.forEach(c => { c.textContent = n[c.dataset.campo]; });
+  const tabs = [...diag.querySelectorAll('[role="tab"]')];
+  const panels = [...diag.querySelectorAll('[role="tabpanel"]')];
+  const elegir = (k, enfocar = false) => {
     diag.querySelectorAll('[data-k]').forEach(el => {
       const on = el.dataset.k === k;
       el.classList.toggle('on', on);
-      if (el.matches('.chip')) el.setAttribute('aria-selected', String(on));
+      if (el.matches('[role="tab"]')) {
+        el.setAttribute('aria-selected', String(on));
+        el.tabIndex = on ? 0 : -1;
+      }
     });
-    diag.querySelector('.detalle').animate?.([{ opacity: .3, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    panels.forEach(p => { p.hidden = p.id !== `panel-${k}`; });
+    if (enfocar) diag.querySelector(`#tab-${k}`)?.focus();
+    panels.find(p => !p.hidden)?.animate?.([{ opacity: .3, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
   };
   diag.querySelectorAll('[data-k]').forEach(el => {
     el.addEventListener('click', () => elegir(el.dataset.k));
-    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); elegir(el.dataset.k); } });
+    if (el.matches('.nd')) el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); elegir(el.dataset.k); } });
   });
+  tabs.forEach((t, idx) => t.addEventListener('keydown', e => {
+    let destino;
+    if (e.key === 'ArrowRight') destino = tabs[(idx + 1) % tabs.length];
+    else if (e.key === 'ArrowLeft') destino = tabs[(idx - 1 + tabs.length) % tabs.length];
+    else if (e.key === 'Home') destino = tabs[0];
+    else if (e.key === 'End') destino = tabs[tabs.length - 1];
+    if (!destino) return;
+    e.preventDefault();
+    elegir(destino.dataset.k, true);
+  }));
   elegir('ts');
 </script>
 
