@@ -65,7 +65,7 @@ aiws_alias_taken() {
   local n="ai-workspace-$1" x
   [[ -e "$(aiws_dir_for "$1")" ]] && return 0
   for x in "$n" "$n-ts" "$n-mssql"; do aiws_container_exists "$x" && return 0; done
-  for x in home workspace ssh_host_keys ts_state mssql_data; do aiws_volume_exists "${n}_$x" && return 0; done
+  for x in home workspace ssh_host_keys ssh_authorized_keys ts_state mssql_data; do aiws_volume_exists "${n}_$x" && return 0; done
   return 1
 }
 

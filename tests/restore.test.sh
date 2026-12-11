@@ -274,6 +274,32 @@ t_restore_replaces_volumes_from_the_archive() {
   assert_lacks "no toca volúmenes de Tailscale" "$run" "ts_state"
 }
 
+t_backup_includes_the_ssh_key_store() {   # S1: las claves autorizadas (almacén de root) viajan en el respaldo
+  load_setup
+  ( backup ) >/dev/null 2>&1
+  local run; run="$(calls | grep -E '^run .*czf' || true)"
+  assert_has "monta el almacén de claves" "$run" "-v ai_ssh_authorized_keys:/v/ai_ssh_authorized_keys:ro"
+  assert_has "y el home" "$run" "-v ai_home:/v/ai_home:ro"
+}
+
+t_restore_brings_back_the_ssh_key_store() {   # S1: un respaldo nuevo trae el almacén y se restaura
+  load_setup
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz" ai_ssh_authorized_keys
+  assert_ok "respaldo con el almacén es válido" validate_backup "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( restore --yes ) >/dev/null 2>&1
+  assert_has "restaura el almacén" "$(calls | grep -E '^run .*xzf' || true)" "-v ai_ssh_authorized_keys:/v/ai_ssh_authorized_keys "
+}
+
+t_restore_of_an_old_archive_keeps_the_ssh_key_store() {   # S1: un respaldo viejo (sin almacén) no vacía las claves
+  load_setup
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( restore --yes ) >/dev/null 2>&1
+  local rc=$? run; run="$(calls | grep -E '^run .*xzf' || true)"
+  assert_eq "termina bien" 0 "$rc"
+  assert_has "restaura el home" "$run" "-v ai_home:/v/ai_home"
+  assert_lacks "no monta (ni vacía) el almacén" "$run" "ssh_authorized_keys"
+}
+
 t_restore_takes_a_safety_backup_first() {
   load_setup
   mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
@@ -446,7 +472,9 @@ for t in t_latest_backup_picks_newest_by_timestamp t_latest_backup_ignores_other
          t_backup_is_atomic_on_success t_backup_failure_leaves_no_valid_archive_and_restarts_devdb \
          t_backup_interrupted_leaves_no_partial_and_restarts_devdb t_backup_never_overwrites_a_backup_from_the_same_second \
          t_backup_still_rotates_to_backup_keep t_backup_rotation_never_touches_another_instance t_backup_rotates_checksums_with_their_archives \
-         t_restore_replaces_volumes_from_the_archive t_restore_takes_a_safety_backup_first \
+         t_restore_replaces_volumes_from_the_archive t_backup_includes_the_ssh_key_store \
+         t_restore_brings_back_the_ssh_key_store t_restore_of_an_old_archive_keeps_the_ssh_key_store \
+         t_restore_takes_a_safety_backup_first \
          t_restore_aborts_when_not_confirmed t_restore_with_yes_does_not_prompt \
          t_restore_stops_and_restarts_a_running_workspace t_restore_leaves_a_stopped_workspace_stopped \
          t_restore_refuses_invalid_archive_before_touching_anything t_restore_rejects_unknown_option \

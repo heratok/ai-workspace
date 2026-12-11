@@ -150,6 +150,7 @@ services:
       - ai_home:/home/ai                            # datos/config del usuario
       - ai_workspace:/workspace                     # proyectos
       - ssh_host_keys:/etc/ssh/host_keys            # identidad SSH del servidor
+      - ssh_authorized_keys:/etc/ssh/authorized_keys   # claves SSH autorizadas (de root; setup.sh add-key)
 
   # ---------------------------------------------------------------------------
   # SQL Server (opcional): COMPOSE_PROFILES=mssql en .env
@@ -185,6 +186,8 @@ volumes:
     external: true
   ssh_host_keys:
     name: ${AIWS_VOL_PREFIX:-ai}_ssh_host_keys
+  ssh_authorized_keys:
+    name: ${AIWS_VOL_PREFIX:-ai}_ssh_authorized_keys   # va en setup.sh backup
   ts_state:
     name: ${AIWS_VOL_PREFIX:-ai}_ts_state          # borrar = nodo nuevo (requiere TS_AUTHKEY)
   mssql_data:

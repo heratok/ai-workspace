@@ -115,6 +115,15 @@ t_sshd_allows_only_local_forwarding() {      # ssh -L (OAuth) sí; agente, -R, s
   done
 }
 
+t_sshd_reads_keys_only_from_the_root_store() {   # S1: "ai" no puede darse acceso escribiendo en ~/.ssh
+  local conf="$ROOT/config/sshd-ai-workspace.conf"
+  assert_eq "sshd: AuthorizedKeysFile" "AuthorizedKeysFile /etc/ssh/authorized_keys/%u" \
+    "$(grep -iE '^[[:space:]]*AuthorizedKeysFile[[:space:]]' "$conf" | tr -s ' \t' ' ' | sed 's/^ //')"
+  assert_has "el almacén persiste en un volumen" "$(list_of $WS volumes)" "ssh_authorized_keys:/etc/ssh/authorized_keys"
+  assert_eq "nombre del volumen" 'name: ${AIWS_VOL_PREFIX:-ai}_ssh_authorized_keys' \
+    "$(awk '/^  ssh_authorized_keys:/ {on=1; next} on {sub(/^ +/,""); sub(/ +#.*/,""); print; exit}' "$COMPOSE")"
+}
+
 t_every_service_limits_its_logs() {           # json-file 10m x3 (ancla x-logging)
   local anchor s
   anchor="$(awk '/^x-logging: &logging/ {on=1; next} on && /^[^ ]/ {exit} on && NF {gsub(/["\047 ]/,""); print}' "$COMPOSE" | paste -sd, -)"
@@ -130,7 +139,7 @@ t_workspace_has_stop_grace_period() {         # tiempo para que el entrypoint de
 
 for t in t_drops_all_capabilities t_adds_only_the_measured_capabilities t_sshd_can_open_interactive_sessions \
          t_workspace_has_no_dangerous_privileges \
-         t_keeps_no_new_privileges t_sshd_allows_only_local_forwarding \
+         t_keeps_no_new_privileges t_sshd_allows_only_local_forwarding t_sshd_reads_keys_only_from_the_root_store \
          t_every_service_limits_its_logs t_workspace_has_stop_grace_period \
          t_tailscale_drops_all_capabilities t_tailscale_adds_only_the_measured_capabilities \
          t_tailscale_keeps_no_new_privileges t_tailscale_has_no_dangerous_privileges \

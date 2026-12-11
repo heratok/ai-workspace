@@ -12,7 +12,7 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   local dest="$SCRIPT_DIR/backups" file v mounts=() rotate=true img sum written=false
   [[ "${1:-}" == --no-rotate ]] && rotate=false
   LAST_BACKUP=""
-  for v in "${VOLUMES[@]}"; do
+  for v in "${BACKUP_VOLUMES[@]}"; do
     docker volume inspect "$v" >/dev/null 2>&1 && mounts+=(-v "$v:/v/$v:ro")
   done
   (( ${#mounts[@]} )) || { warn "No hay volúmenes de datos que respaldar."; return 0; }
@@ -25,7 +25,7 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)"
   # Si PostgreSQL local está corriendo, se detiene para un respaldo consistente
   docker exec -u "$WS_USER" "$CONTAINER" devdb stop all >/dev/null 2>&1 || true
-  info "Respaldando home y proyectos -> backups/$file"
+  info "Respaldando home, proyectos y claves SSH autorizadas -> backups/$file"
   # tar sale por stdout: el archivo lo crea este usuario (umask 077 -> 600), no root dentro del contenedor.
   # Se escribe como .partial y solo se renombra si tar terminó bien (nunca queda un respaldo a medias con nombre válido).
   # Ctrl+C/TERM: borra el .partial y reanuda las BD locales antes de salir.
@@ -99,6 +99,8 @@ backup_volumes() {  # volúmenes (nivel superior) contenidos en el archivo, uno 
   tar tz < "$1" | awk -F/ 'NF > 1 && $2 != "" { print $2 }' | sort -u
 }
 
+# Un respaldo anterior al almacén de claves no lo trae: restore solo vacía los volúmenes que vienen en el archivo,
+# así que las claves autorizadas actuales se conservan.
 validate_backup() {  # validate_backup ARCHIVO: integridad, checksum y que SOLO traiga volúmenes de esta instancia
   local f="$1" v ov known found=0
   if [[ -f "$f.sha256" ]]; then
@@ -108,7 +110,7 @@ validate_backup() {  # validate_backup ARCHIVO: integridad, checksum y que SOLO 
   tar tz < "$f" >/dev/null 2>&1 || die "El archivo no es un tar.gz válido: $(basename "$f")"
   while IFS= read -r v; do
     known=false
-    for ov in "${VOLUMES[@]}"; do [[ "$v" == "$ov" ]] && known=true; done
+    for ov in "${BACKUP_VOLUMES[@]}"; do [[ "$v" == "$ov" ]] && known=true; done
     [[ "$known" == true ]] || die "El respaldo trae '$v', que no es un volumen de $AIWS_NAME. No se restaura."
     found=$((found + 1))
   done < <(backup_volumes "$f")

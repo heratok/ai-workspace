@@ -157,15 +157,16 @@ EOF
   docker exec -i "$CONTAINER" ssh-keygen -l -f - < "$tmp" >/dev/null 2>&1 \
     || die "La clave no es válida (¿se cortó al pegar?)."
 
+  # Almacén de root (AuthorizedKeysFile de sshd): "ai" lo lee pero no lo puede escribir
   docker exec -i "$CONTAINER" bash -c '
     set -e
-    d=/home/'"$WS_USER"'/.ssh; f="$d/authorized_keys"
-    install -d -m 700 "$d"; touch "$f"
+    d=/etc/ssh/authorized_keys; f="$d/'"$WS_USER"'"
+    install -d -o root -g root -m 755 "$d"; touch "$f"
     while IFS= read -r k; do
       [[ -z "$k" ]] && continue
       grep -qxF "$k" "$f" || echo "$k" >> "$f"
     done
-    chown -R '"$WS_USER"':'"$WS_USER"' "$d"; chmod 600 "$f"
+    chown root:root "$f"; chmod 644 "$f"
   ' < "$tmp"
   while IFS= read -r line; do info "Clave autorizada: $line"; done \
     < <(docker exec -i "$CONTAINER" ssh-keygen -l -f - < "$tmp")

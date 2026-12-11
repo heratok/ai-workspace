@@ -125,6 +125,17 @@ else
   printf '  - %-14s sin AllowTcpForwarding en %s (sshd usa yes por defecto)\n' reenvío "$SSHD_CONF"
 fi
 
+echo "Acceso SSH:"
+# Almacén de root (AuthorizedKeysFile): ~/.ssh/authorized_keys ya no se consulta. Sin claves es un aviso, no un
+# fallo: "setup.sh install" corre ws-doctor y la clave se puede agregar después.
+KEYS="${AIWS_KEYS_DIR:-/etc/ssh/authorized_keys}/$(id -un)"
+n="$(grep -cE '^[^#[:space:]]' "$KEYS" 2>/dev/null)"
+if [[ "${n:-0}" -gt 0 ]]; then
+  ok claves "$n clave(s) en $KEYS (se agregan con ./setup.sh add-key en el servidor)"
+else
+  printf '  \e[33m!\e[0m %-14s %s\n' claves "sin claves en $KEYS: no podrás entrar por SSH; en el servidor: ./setup.sh add-key"
+fi
+
 echo "Entorno:"
 ok LANG "${LANG:-<vacío>}"
 ok PATH "$PATH"

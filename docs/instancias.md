@@ -36,7 +36,7 @@ Con el alias `foo`, todo se nombra a partir de `ai-workspace-foo`:
 | Proyecto compose y contenedor | `ai-workspace` | `ai-workspace-foo` |
 | Sidecar de Tailscale / SQL Server | `ai-workspace-ts` / `ai-workspace-mssql` | `ai-workspace-foo-ts` / `ai-workspace-foo-mssql` |
 | Imagen | `ai-workspace:latest` | `ai-workspace-foo:latest` |
-| Volúmenes | `ai_home`, `ai_workspace`, `ai_ssh_host_keys`, `ai_ts_state`, `ai_mssql_data` | `ai-workspace-foo_home`, `_workspace`, `_ssh_host_keys`, `_ts_state`, `_mssql_data` |
+| Volúmenes | `ai_home`, `ai_workspace`, `ai_ssh_host_keys`, `ai_ssh_authorized_keys`, `ai_ts_state`, `ai_mssql_data` | `ai-workspace-foo_home`, `_workspace`, `_ssh_host_keys`, `_ssh_authorized_keys`, `_ts_state`, `_mssql_data` |
 | Nombre en la tailnet (`TS_HOSTNAME`) | `ai-workspace` | `ai-workspace-foo` |
 
 ### Reglas a tener en cuenta

@@ -74,10 +74,35 @@ if ! symlink_in_home .ssh && [[ -d "$HOME_DIR/.ssh" ]]; then
   elif [[ -f "$HOME_DIR/.ssh/authorized_keys" ]]; then
     chown -h "$USER_UID:$USER_GID" "$HOME_DIR/.ssh/authorized_keys"
     chmod 600 "$HOME_DIR/.ssh/authorized_keys"
-  else
-    log "AVISO: no existe $HOME_DIR/.ssh/authorized_keys; no podrás entrar por SSH."
   fi
 fi
+
+# 4d. Claves SSH autorizadas: almacén de root (AuthorizedKeysFile en sshd-ai-workspace.conf; volumen propio que va
+#     en los respaldos). "ai" lo lee pero no lo puede escribir: un agente no puede darse acceso SSH.
+#     Migración: si el usuario no tiene archivo en el almacén, se importan UNA vez las claves válidas (ssh-keygen -l)
+#     de ~/.ssh/authorized_keys, leídas como "ai" y solo si es un archivo regular (nunca a través de un enlace).
+#     El archivo se crea siempre (vacío si no hay nada que importar): uno que ya existe, aunque esté vacío, nunca
+#     se vuelve a llenar desde ~/.ssh, que sshd ya no consulta. Las claves nuevas: ./setup.sh add-key.
+STORE_DIR=/etc/ssh/authorized_keys
+STORE="$STORE_DIR/$USERNAME"
+install -d -o root -g root -m 755 "$STORE_DIR"
+if [[ ! -e "$STORE" && ! -L "$STORE" ]]; then
+  store_tmp="$(mktemp "$STORE_DIR/.import.XXXXXX")"
+  if ! symlink_in_home .ssh/authorized_keys && [[ -f "$HOME_DIR/.ssh/authorized_keys" ]]; then
+    imported=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
+      ssh-keygen -l -f - <<< "$line" >/dev/null 2>&1 || continue
+      grep -qxF -- "$line" "$store_tmp" || { printf '%s\n' "$line" >> "$store_tmp"; imported=$((imported + 1)); }
+    done < <(timeout -k 2 10 runuser -u "$USERNAME" -- cat -- "$HOME_DIR/.ssh/authorized_keys" 2>/dev/null)
+    log "$imported clave(s) importada(s) de ~/.ssh/authorized_keys a $STORE (desde ahora solo cuenta este archivo)"
+  fi
+  chmod 644 "$store_tmp"
+  mv -f "$store_tmp" "$STORE"
+fi
+if [[ -f "$STORE" && ! -L "$STORE" ]]; then chown root:root "$STORE"; chmod 644 "$STORE"; fi
+[[ -s "$STORE" ]] || log "AVISO: no hay claves en $STORE; no podrás entrar por SSH. Agrégalas con ./setup.sh add-key"
 
 # 4a. Herramientas que se actualizan solas (gentle-ai upgrade, herdr update) reescriben su propio binario, y en
 #     /usr/local/bin (root) no pueden. Cada una tiene una copia del usuario en ~/.local/bin, que va primero en el PATH:
