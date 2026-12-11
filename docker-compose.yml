@@ -20,8 +20,20 @@ services:
     logging: *logging
     labels:
       org.ai-workspace.instance: ${AIWS_NAME:-ai-workspace}   # setup.sh/install.sh detectan así las instancias
+    security_opt:
+      - "no-new-privileges:true"
+    # Sidecar sin privilegios de más: solo lo que tailscaled necesita de verdad. Medido quitando una a una
+    # con cap_drop: ALL (ver odd/tasks/polish-docs-landing-hardening.md). Si una función nueva necesita otra
+    # capacidad, añade esa concreta con su comentario; no vuelvas a los valores por defecto de Docker.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN                                   # tailscaled: crear/configurar tailscale0 (modo kernel) y rutas
+      - NET_RAW                                     # tailscaled: iptables (ts-input/ts-forward/ts-postrouting) falla con EPERM sin ella
+    mem_limit: ${TS_MEM_LIMIT:-256m}                # topes, no reservas; el sidecar usa ~25 MB
+    pids_limit: ${TS_PIDS_LIMIT:-256}
     environment:
-      TS_AUTHKEY: ${TS_AUTHKEY:-}                   # solo se usa en el primer registro
+      TS_AUTHKEY: ${TS_AUTHKEY:-}                   # solo se usa en el primer registro; queda en el entorno hasta recrear el contenedor
       TS_HOSTNAME: ${TS_HOSTNAME:-${AIWS_NAME:-ai-workspace}}
       TS_STATE_DIR: /var/lib/tailscale              # identidad persistente del nodo
       TS_USERSPACE: "false"                         # modo kernel: TCP y UDP (mosh) completos
@@ -33,8 +45,6 @@ services:
       - ts_state:/var/lib/tailscale
     devices:
       - /dev/net/tun:/dev/net/tun
-    cap_add:
-      - NET_ADMIN                                   # solo este contenedor; el workspace no
     dns:
       - ${DNS_SERVER:-1.1.1.1}
     healthcheck:

@@ -114,7 +114,7 @@ En la primera instalación, `setup.sh` muestra `Auth key (oculta):`.
 
 1. Entra a https://login.tailscale.com/admin/settings/keys y pulsa **Generate auth key**.
 2. Configúrala así:
-   - **Reusable:** sí, para poder reinstalar.
+   - **Reusable:** **no**. Un solo uso, con caducidad corta (24 h: lo que dura la instalación). Si algún día reinstalas, generas otra.
    - **Ephemeral:** **no**. Si es ephemeral, el nodo desaparece al reiniciarse.
    - **Tags:** `tag:ai-workspace` (recomendado). Antes hay que declarar el tag en las ACL:
      ```json
@@ -122,3 +122,5 @@ En la primera instalación, `setup.sh` muestra `Auth key (oculta):`.
      ```
      Los nodos con tag **no vencen** (no tienen key expiry), así que no se desconectan cada 180 días.
 3. Copia la clave, que empieza con `tskey-auth-`, y pégala cuando el script la pida. Solo se pide una vez.
+
+La clave queda en el entorno del contenedor hasta que se recrea, así que `docker inspect` la muestra en claro mientras tanto. `setup.sh` la quita del `.env` y recrea los contenedores al registrar el nodo; cómo comprobarlo (y revocarla) está en [configuración](docs/configuracion.md#auth-key-de-tailscale).
