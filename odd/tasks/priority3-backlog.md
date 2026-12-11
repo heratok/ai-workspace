@@ -1,5 +1,7 @@
 # Backlog: priority3 (CI, supply chain, maintainability)
-Not started. Source: full repo review of 2026-11-05 (three reviewers + verifiers of priority 1/2).
+Partially done. Source: full repo review of 2026-11-05 (three reviewers + verifiers of priority 1/2).
+Done so far: advisories (PR 40, `robustness-advisories.md`); docs, landing and Tailscale sidecar
+hardening (PR 41, `polish-docs-landing-hardening.md`). Next: `ssh-keys-supply-chain.md`.
 Each item names its evidence; re-check it before starting, the code may have moved.
 
 ## CI and tests
