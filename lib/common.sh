@@ -21,6 +21,21 @@ compose() {
   AIWS_NAME="$AIWS_NAME" AIWS_VOL_PREFIX="$AIWS_VOL_PREFIX" docker compose ${envf[@]+"${envf[@]}"} "$@"
 }
 
+# Imagen para los helpers de un solo uso (el tar de "backup" y el de "restore" cuando falta la imagen del workspace).
+# Se DERIVA del FROM del Dockerfile, que es la única fuente del digest: si Dependabot sube la imagen base, el helper la
+# sigue sin tocar lib/ (antes era un "debian:13-slim" flotante y luego una constante que había que editar a mano).
+# Si el Dockerfile falta o su FROM no está fijado por digest, se falla con un error claro en vez de bajar una etiqueta
+# flotante: eso traería una base distinta a la del workspace sin avisar, justo lo que el pin evita.
+helper_image() {
+  local f="$SCRIPT_DIR/Dockerfile" line ref="" re='^FROM (debian:[^[:space:]]*@sha256:[0-9a-f]{64})([[:space:]].*)?$'
+  [[ -f "$f" ]] || die "No encuentro $f: sin el Dockerfile no sé qué imagen fijada usar para el respaldo (copia el repositorio completo)."
+  while IFS= read -r line; do
+    [[ "$line" =~ $re ]] && { ref="${BASH_REMATCH[1]}"; break; }
+  done < "$f"
+  [[ -n "$ref" ]] || die "El FROM de $f no es debian:…@sha256:<64 hex>: no usaré una etiqueta flotante para el respaldo."
+  printf '%s\n' "$ref"
+}
+
 env_get() {
   [[ -f "$ENV_FILE" ]] || return 0
   grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | tr -d '\r' || true

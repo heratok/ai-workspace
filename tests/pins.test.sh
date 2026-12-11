@@ -279,6 +279,49 @@ t_base_image_and_apt_repos_are_debian_13() {   # trixie: los repos externos debe
   [[ -z "$left" ]] && ok || nok "quedan referencias a Debian 12: $left"
 }
 
+# T3b: backup/restore usan como helper la MISMA referencia fijada por digest que el FROM del Dockerfile, DERIVADA de
+# ese FROM (helper_image): no hay una segunda copia del digest que quede vieja cuando Dependabot lo sube.
+helper_image_from() {   # helper_image_from CARPETA: helper_image() con el Dockerfile de esa carpeta (función pública)
+  SCRIPT_DIR="$1" bash -c 'source "$SCRIPT_DIR/lib/common.sh"; helper_image'
+}
+
+t_backup_helper_image_is_derived_from_the_pinned_base_image() {
+  local base derived body usage
+  base="$(awk '/^FROM debian:13-slim@sha256:/{print $2; exit}' "$DOCKERFILE")"
+  assert_match "FROM base fijado por digest" "$base" '^debian:13-slim@sha256:[0-9a-f]{64}$'
+  derived="$(helper_image_from "$ROOT" 2>/dev/null)"
+  assert_eq "el helper de backup/restore deriva la referencia del FROM" "$base" "$derived"
+  body="$(<"$ROOT/lib/backup.sh")"
+  if grep -q 'debian:13-slim' <<< "$body"; then nok "lib/backup.sh vuelve a citar debian:13-slim a mano: debe usar helper_image"; else ok; fi
+  usage="$(grep -vE '^[[:space:]]*#' <<< "$body" | grep -o 'helper_image' | wc -l)"
+  assert_eq "backup y extract piden la imagen con helper_image (2 usos)" 2 "$usage"
+}
+
+# El helper sigue al Dockerfile: cambiar el digest ahí cambia el valor derivado (sin tocar lib/).
+t_helper_image_follows_a_new_dockerfile_digest() {
+  local sb fake derived
+  sb="$TMP/helper-image"; mkdir -p "$sb"; cp -r "$ROOT/lib" "$sb/"
+  fake="debian:13-slim@sha256:$(printf '%064d' 0)"
+  printf 'ARG X=1\nFROM %s\n' "$fake" > "$sb/Dockerfile"
+  derived="$(helper_image_from "$sb")"
+  assert_eq "otro digest en el FROM da otro helper" "$fake" "$derived"
+  [[ "$derived" != "$(helper_image_from "$ROOT")" ]] && ok || nok "el helper no puede ser un valor fijo independiente del Dockerfile"
+}
+
+# Sin Dockerfile, o con un FROM sin digest, no hay valor seguro: se falla en vez de usar la etiqueta flotante.
+t_helper_image_fails_instead_of_using_a_floating_tag() {
+  local sb out rc
+  sb="$TMP/helper-image-bad"; mkdir -p "$sb"; cp -r "$ROOT/lib" "$sb/"
+  printf 'FROM debian:13-slim\n' > "$sb/Dockerfile"
+  out="$(helper_image_from "$sb" 2>&1)"; rc=$?
+  (( rc != 0 )) && ok || nok "un FROM sin digest debe fallar, no caer a debian:13-slim"
+  assert_has "explica el motivo" "$out" "etiqueta flotante"
+  mv "$sb/Dockerfile" "$sb/Dockerfile.off"
+  out="$(helper_image_from "$sb" 2>&1)"; rc=$?
+  (( rc != 0 )) && ok || nok "sin Dockerfile debe fallar"
+  assert_has "dice qué archivo falta" "$out" "Dockerfile"
+}
+
 t_playwright_installs_only_the_browser_each_tool_uses() {   # medido: cli/mcp usan el Chromium completo; la librería en headless, solo el headless-shell
   local ws="$ROOT/config/ws-tools"
   grep -q 'install --only-shell "$b"' "$ws" && ok || nok "la librería playwright debe instalar solo el headless-shell (--only-shell)"
@@ -301,7 +344,9 @@ for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
          t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_mssql_repo_uses_the_key_that_signs_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts \
          t_mise_is_not_installed_with_a_live_script t_each_release_binary_is_checked_against_its_pinned_sha_per_arch t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build \
-         t_apt_repo_keys_are_checked_against_a_pinned_fingerprint t_base_images_are_pinned_by_digest; do
+         t_apt_repo_keys_are_checked_against_a_pinned_fingerprint t_base_images_are_pinned_by_digest \
+         t_backup_helper_image_is_derived_from_the_pinned_base_image t_helper_image_follows_a_new_dockerfile_digest \
+         t_helper_image_fails_instead_of_using_a_floating_tag; do
   run "$t"
 done
 
