@@ -89,13 +89,21 @@ latest_job() {   # latest_job [nombre]: bloque YAML de ese job de latest.yml (si
   awk -v h="  ${1:-pins}:" '$0 == h { on = 1; next } on && /^  [a-z][a-z0-9-]*:/ { on = 0 } on' "$LATEST"
 }
 
+run_blocks() {   # run_blocks <archivo>: contenido de cada bloque "run:" (de una línea o multilínea)
+  awk '
+    inb && /^[[:space:]]*$/ { next }
+    inb { match($0, /^[[:space:]]*/); if (RLENGTH <= ind) inb = 0 }
+    !inb && /^[[:space:]]*(- )?run: \|/ { ind = index($0, "run:") - 1; inb = 1; next }
+    !inb && /^[[:space:]]*(- )?run:/ { print; next }
+    inb { print }
+  ' "$1"
+}
+
 t_latest_bumps_the_pins_only_after_a_green_smoke() {
   local job; job="$(latest_job)"
   [[ -n "$job" ]] && ok || { nok "latest.yml no tiene un job 'pins'"; return 0; }
   assert_has "depende del smoke" "$job" "needs: smoke"
   assert_has "solo si el smoke pasó" "$job" "if: needs.smoke.result == 'success'"
-  assert_has "sube las versiones con el script del repo" "$job" "bash scripts/update-pins.sh --report"
-  assert_has "todas las herramientas" "$job" "latest all"
   assert_has "sin cambios no hace nada" "$job" '[[ ! -s "$RUNNER_TEMP/pins.tsv" ]]'
   assert_has "rama fija" "$job" 'PR_BRANCH: bot/pin-bump'
   assert_has "rama forzada en cada corrida" "$job" 'git checkout -B "$PR_BRANCH"'
@@ -103,6 +111,50 @@ t_latest_bumps_the_pins_only_after_a_green_smoke() {
   assert_has "actualiza el PR ya abierto" "$job" 'gh pr edit "$n"'
   assert_has "crea el PR solo si no hay uno abierto" "$job" "gh pr create --base main --head"
   assert_has "mensaje de commit convencional" "$job" 'chore(pins)'
+}
+
+t_latest_pins_job_applies_the_smoke_report() {   # el PR no puede llevar una versión que el smoke no construyó
+  local job smoke; job="$(latest_job pins)"; smoke="$(latest_job smoke)"
+  [[ -n "$job" && -n "$smoke" ]] && ok || { nok "latest.yml no tiene los jobs 'smoke' y 'pins'"; return 0; }
+  assert_has "el smoke resuelve las versiones y deja el informe" "$smoke" 'bash scripts/update-pins.sh --report "$RUNNER_TEMP/pins.tsv" latest all'
+  assert_has "el smoke publica el informe como artefacto" "$smoke" "uses: actions/upload-artifact@"
+  assert_has "nombre del artefacto" "$smoke" "name: pins-report"
+  assert_has "retención corta" "$smoke" "retention-days: 1"
+  assert_has "el pins baja ese artefacto" "$job" "uses: actions/download-artifact@"
+  assert_has "el mismo artefacto" "$job" "name: pins-report"
+  assert_has "aplica las versiones del informe" "$job" 'bash scripts/update-pins.sh apply "$RUNNER_TEMP/pins.tsv"'
+  assert_lacks "el pins no vuelve a calcular la última" "$job" "latest all"
+  assert_lacks "el pins no genera el informe (lo recibe del smoke)" "$job" "--report"
+  assert_lacks "el pins no resuelve versiones por su cuenta" "$job" "update-pins.sh latest"
+}
+
+t_latest_artifact_actions_are_pinned_by_full_sha() {
+  assert_eq "upload-artifact fijada por SHA, con la versión en el comentario" "1" \
+    "$(grep -cE 'uses: actions/upload-artifact@[0-9a-f]{40} # v[0-9]' "$LATEST" || true)"
+  assert_eq "download-artifact fijada por SHA, con la versión en el comentario" "1" \
+    "$(grep -cE 'uses: actions/download-artifact@[0-9a-f]{40} # v[0-9]' "$LATEST" || true)"
+}
+
+t_latest_has_no_expressions_inside_run_blocks() {   # una expresión en un run: es el vector clásico de inyección de script
+  local bad; bad="$(run_blocks "$LATEST" | grep -nE '\$\{\{' || true)"
+  [[ -z "$bad" ]] && ok || nok "expresión \${{ }} dentro de un run: (pásala por 'env:'): $bad"
+}
+
+t_latest_cannot_be_triggered_by_untrusted_input() {   # solo el reloj y a mano: nunca eventos de PR, issues o comentarios
+  local on t; on="$(awk '/^on:/{f=1;next} f && /^[a-z]/{f=0} f' "$LATEST")"
+  [[ -n "$on" ]] && ok || { nok "latest.yml no tiene un bloque 'on:'"; return 0; }
+  assert_has "calendario" "$on" "schedule:"
+  assert_has "a mano" "$on" "workflow_dispatch:"
+  for t in pull_request pull_request_target issue_comment issues workflow_run repository_dispatch; do
+    assert_lacks "sin el disparador $t" "$on" "$t"
+  done
+  grep -qE '^[[:space:]]+push:' "$LATEST" && nok "latest.yml no debe dispararse con push" || ok
+}
+
+t_latest_pushes_the_fixed_branch_only_once() {
+  assert_eq "un solo git push" "1" "$(grep -cE '^[[:space:]]*git push' "$LATEST" || true)"
+  assert_has "refspec explícito a la rama fija" "$(<"$LATEST")" 'git push --force origin "HEAD:refs/heads/$PR_BRANCH"'
+  assert_has "rama fija" "$(<"$LATEST")" "PR_BRANCH: bot/pin-bump"
 }
 
 t_latest_write_permissions_live_only_in_the_bump_job() {
@@ -267,7 +319,10 @@ for t in t_ci_runs_on_a_schedule t_has_a_security_job t_scanners_are_pinned_not_
          t_repo_scan_blocks_only_actionable_findings t_image_is_scanned_after_build \
          t_image_scan_blocks_critical_and_reports_high t_image_scans_share_trivy_cache t_heavy_jobs_follow_changed_files t_image_is_published_only_from_main t_ci_step_names_are_valid_yaml t_every_test_script_is_shellchecked t_every_test_script_runs_in_ci t_hadolint_config_documents_every_ignore t_trivyignore_documents_every_ignore \
          t_latest_bumps_the_pins_only_after_a_green_smoke t_latest_write_permissions_live_only_in_the_bump_job \
-         t_latest_bump_uses_the_bot_token_and_explains_the_fallback t_latest_actions_are_pinned_by_full_sha; do
+         t_latest_bump_uses_the_bot_token_and_explains_the_fallback t_latest_actions_are_pinned_by_full_sha \
+         t_latest_pins_job_applies_the_smoke_report t_latest_artifact_actions_are_pinned_by_full_sha \
+         t_latest_has_no_expressions_inside_run_blocks t_latest_cannot_be_triggered_by_untrusted_input \
+         t_latest_pushes_the_fixed_branch_only_once; do
   run "$t"
 done
 

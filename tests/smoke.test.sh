@@ -82,7 +82,7 @@ t_workflow_runs_daily_against_the_latest_versions() {
   [[ -f "$WF" ]] || { nok "falta $WF"; return; }
   grep -qE "cron: '[0-9]+ [0-9]+ \* \* \*'" "$WF" && ok || nok "debe correr todos los días"
   grep -q 'workflow_dispatch:' "$WF" && ok || nok "debe poder lanzarse a mano"
-  grep -q 'scripts/update-pins.sh latest all' "$WF" && ok || nok "debe pasar las versiones a las últimas"
+  grep -qE 'scripts/update-pins.sh --report [^ ]+ latest all' "$WF" && ok || nok "debe pasar las versiones a las últimas (dejando el informe que aplica el job pins)"
   grep -q 'scripts/smoke-in-image.sh' "$WF" && ok || nok "debe correr el smoke dentro de la imagen"
   grep -q 'no-cache: true' "$WF" && ok || nok "debe construir sin caché (lo que se prueba es lo de hoy)"
   local flag

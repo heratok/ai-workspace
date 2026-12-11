@@ -52,7 +52,7 @@ assert_pin_everywhere() {   # assert_pin_everywhere <CLAVE> <valor>
 t_script_exists_and_has_help() {
   [[ -f "$SCRIPT" ]] && ok || { nok "falta scripts/update-pins.sh"; return 0; }
   local out; out="$(bash "$SCRIPT" --help 2>&1)"
-  for w in list choose set latest herdr gentle-ai; do assert_has "ayuda menciona $w" "$out" "$w"; done
+  for w in list choose set latest apply herdr gentle-ai; do assert_has "ayuda menciona $w" "$out" "$w"; done
 }
 
 t_list_herdr_shows_five_stable_versions_newest_first() {
@@ -503,6 +503,87 @@ t_help_documents_the_report() {
   assert_has "--report en la ayuda" "$out" "--report"
 }
 
+t_report_without_a_file_fails() {   # --report= vacío tampoco vale: si no, el informe se pierde en silencio
+  mk_root
+  local before out rc; before="$(snapshot_files)"
+  out="$(pin --report 2>&1)"; rc=$?
+  (( rc != 0 )) && ok || nok "--report sin archivo debía fallar"
+  assert_has "dice qué falta" "$out" "falta el archivo"
+  out="$(pin --report= latest all </dev/null 2>&1)"; rc=$?
+  (( rc != 0 )) && ok || nok "--report= vacío debía fallar (no se ignora en silencio)"
+  assert_has "mismo mensaje que sin archivo" "$out" "falta el archivo"
+  assert_eq "archivos intactos" "$before" "$(snapshot_files)"
+}
+
+# ------------------------------------------------- apply: fija lo que dice un informe de --report
+write_report() {   # write_report <archivo> <línea...>: líneas "CLAVE<TAB>antes<TAB>ahora"
+  local f="$1"; shift; printf '%s\n' "$@" > "$f"; echo "$f"
+}
+other_pins() {   # valor (Dockerfile|compose|env.example) de cada pin que el informe de la prueba no nombra
+  local k
+  for k in PI_VERSION OPENCODE_VERSION PNPM_VERSION PLAYWRIGHT_VERSION PLAYWRIGHT_CLI_VERSION PLAYWRIGHT_MCP_VERSION \
+           UV_VERSION TS_IMAGE_TAG GENTLE_AI_VERSION DOPPLER_VERSION; do
+    printf '%s=%s|%s|%s\n' "$k" "$(dockerfile_default "$k")" "$(compose_default "$k")" "$(env_value "$k")"
+  done
+}
+
+t_apply_sets_exactly_the_versions_of_the_report() {
+  mk_root
+  export PINS_FETCH="$TMP/no-existe-fetch.sh"     # apply vuelca el informe: no consulta nada, sin red también sirve
+  local rep out; rep="$(write_report "$TMP/apply1.tsv" \
+    $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310' \
+    $'MISE_VERSION\tv2026.10.8\tv2026.10.9' \
+    $'HERDR_VERSION\t0.9.4\t0.9.3' \
+    $'HERDR_SHA256_AMD64\t'"$SHA_C"$'\t'"$SHA_A" \
+    $'HERDR_SHA256_ARM64\t'"$SHA_D"$'\t'"$SHA_B")"
+  out="$(pin apply "$rep")"; assert_eq "código de salida" "0" "$?"
+  assert_has "cuenta lo que aplicó" "$out" "5 valor"
+  assert_pin_everywhere CLAUDE_CODE_VERSION 2.1.310
+  assert_pin_everywhere MISE_VERSION v2026.10.9
+  assert_pin_everywhere HERDR_VERSION 0.9.3
+  assert_pin_everywhere HERDR_SHA256_AMD64 "$SHA_A"
+  assert_pin_everywhere HERDR_SHA256_ARM64 "$SHA_B"
+}
+
+t_apply_does_not_touch_the_pins_the_report_does_not_name() {
+  mk_root
+  local before; before="$(other_pins)"
+  local rep; rep="$(write_report "$TMP/apply2.tsv" $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.300')"
+  pin apply "$rep" >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "solo cambió la clave del informe" "2.1.300" "$(dockerfile_default CLAUDE_CODE_VERSION)"
+  assert_eq "los demás pines quedan igual" "$before" "$(other_pins)"
+}
+
+t_apply_an_empty_report_does_nothing() {
+  mk_root
+  local before; before="$(snapshot_files)"
+  : > "$TMP/apply-vacio.tsv"
+  local out; out="$(pin apply "$TMP/apply-vacio.tsv")"; assert_eq "código de salida" "0" "$?"
+  assert_has "lo dice" "$out" "no trae cambios"
+  assert_eq "archivos intactos" "$before" "$(snapshot_files)"
+}
+
+t_apply_requires_an_existing_report() {
+  mk_root
+  pin apply "$TMP/no-existe.tsv" >/dev/null 2>&1; (( $? != 0 )) && ok || nok "un informe que no existe debía fallar"
+  pin apply >/dev/null 2>&1; (( $? != 0 )) && ok || nok "sin argumento debía fallar"
+}
+
+t_apply_rejects_a_bad_report_and_changes_nothing() {   # el informe viene de otra corrida: se valida antes de escribir
+  mk_root
+  local before out rep; before="$(snapshot_files)"
+  rep="$(write_report "$TMP/apply-bad1.tsv" $'NO_EXISTE_VERSION\t1.0.0\t2.0.0')"
+  out="$(pin apply "$rep" 2>&1)"; (( $? != 0 )) && ok || nok "una clave desconocida debía fallar"
+  assert_has "nombra la clave" "$out" "NO_EXISTE_VERSION"
+  rep="$(write_report "$TMP/apply-bad2.tsv" $'CLAUDE_CODE_VERSION\t2.1.296\tno-es-una-version')"
+  pin apply "$rep" >/dev/null 2>&1; (( $? != 0 )) && ok || nok "una versión inválida debía fallar"
+  rep="$(write_report "$TMP/apply-bad3.tsv" $'HERDR_SHA256_AMD64\t'"$SHA_C"$'\tno-es-un-sha256')"
+  pin apply "$rep" >/dev/null 2>&1; (( $? != 0 )) && ok || nok "un checksum inválido debía fallar"
+  rep="$(write_report "$TMP/apply-bad4.tsv" $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310\tsobra')"
+  pin apply "$rep" >/dev/null 2>&1; (( $? != 0 )) && ok || nok "una línea con campos de más debía fallar"
+  assert_eq "archivos intactos" "$before" "$(snapshot_files)"
+}
+
 for t in t_script_exists_and_has_help t_list_herdr_shows_five_stable_versions_newest_first t_list_accepts_a_custom_count \
          t_list_gentle_ai_skips_prereleases t_set_herdr_updates_version_and_both_checksums_everywhere \
          t_set_herdr_does_not_touch_other_pins t_set_herdr_unknown_version_fails_and_changes_nothing \
@@ -522,7 +603,10 @@ for t in t_script_exists_and_has_help t_list_herdr_shows_five_stable_versions_ne
          t_runs_without_perl_check_list_and_set t_runs_without_perl_env_target_and_reset t_dotenv_keeps_its_permissions_and_a_missing_final_newline_is_handled \
          t_parses_real_github_releases_with_spaces_and_previews t_real_herdr_digests_are_extracted_from_the_real_release_document t_real_latest_is_the_newest_stable_release \
          t_report_lists_only_the_values_that_change t_report_is_empty_when_the_pins_are_already_the_latest \
-         t_report_includes_the_herdr_checksums_that_change t_report_works_with_the_env_target t_help_documents_the_report; do
+         t_report_includes_the_herdr_checksums_that_change t_report_works_with_the_env_target t_help_documents_the_report \
+         t_report_without_a_file_fails t_apply_sets_exactly_the_versions_of_the_report \
+         t_apply_does_not_touch_the_pins_the_report_does_not_name t_apply_an_empty_report_does_nothing \
+         t_apply_requires_an_existing_report t_apply_rejects_a_bad_report_and_changes_nothing; do
   run "$t"
 done
 

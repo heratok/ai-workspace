@@ -3,6 +3,9 @@
 # The image is never published. On failure it opens (or comments on) one issue with the versions that changed; when it
 # passes again it closes that issue. When it passes AND the versions differ from the pins, a second job opens (or
 # updates) ONE pull request against main that bumps them with scripts/update-pins.sh.
+# The versions travel as DATA: the smoke job resolves them, leaves the report (--report) as an artifact, and the pins
+# job applies that report (apply). The pins job never asks "what is the latest?" again, so a release published between
+# the two jobs cannot end up in a PR that this smoke run never built.
 name: latest
 
 on:
@@ -35,9 +38,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          bash scripts/update-pins.sh latest all
-          git diff -U0 -- Dockerfile | grep -E '^[-+]ARG [A-Z0-9_]+_VERSION=' | sed 's/^-/antes:   /; s/^+/ahora:   /' > "$RUNNER_TEMP/versions.txt" || true
+          # --report deja el informe de ESTA corrida: el paso siguiente lo sube y el job "pins" aplica exactamente esas
+          # versiones. Así el PR solo puede llevar lo que este runner construyó y probó.
+          bash scripts/update-pins.sh --report "$RUNNER_TEMP/pins.tsv" latest all
+          awk -F'\t' '{ printf "%s: %s -> %s\n", $1, $2, $3 }' "$RUNNER_TEMP/pins.tsv" > "$RUNNER_TEMP/versions.txt"
           echo "Versiones que cambian respecto de main:"; cat "$RUNNER_TEMP/versions.txt"
+      - name: Publicar el informe de versiones de esta corrida (lo aplica el job pins)
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pins-report
+          path: ${{ runner.temp }}/pins.tsv
+          retention-days: 1
+          if-no-files-found: error
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         timeout-minutes: 5
       - name: Construir la imagen con todos los componentes (sin caché)
@@ -90,6 +103,8 @@ jobs:
   # Solo corre si el smoke pasó: si las últimas versiones funcionan y difieren de las fijadas, abre (o actualiza) UN PR
   # contra main que las sube con scripts/update-pins.sh. La rama es siempre la misma y se fuerza en cada corrida, así
   # que nunca hay más de un PR abierto. Es el ÚNICO job con permiso de escritura: el smoke sigue solo leyendo el repo.
+  # Las versiones no se recalculan: se baja el informe que dejó el smoke y se fija ese contenido (apply), así que el PR
+  # solo puede proponer versiones que esa corrida construyó y probó. Si el informe está vacío, nada que hacer.
   pins:
     needs: smoke
     if: needs.smoke.result == 'success'
@@ -108,13 +123,18 @@ jobs:
         with:
           # Con un PAT, los eventos del PR disparan el CI; con el GITHUB_TOKEN del repo, GitHub no lanza workflows.
           token: ${{ secrets.PINS_BOT_TOKEN || github.token }}
-      - name: Subir las versiones fijadas a las últimas y anotar qué cambia
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ secrets.PINS_BOT_TOKEN || github.token }}
+      - name: Bajar el informe de versiones que dejó el smoke
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pins-report
+          path: ${{ runner.temp }}
+      - name: Fijar exactamente las versiones que probó el smoke (no se recalculan)
+        timeout-minutes: 5
         run: |
-          bash scripts/update-pins.sh --report "$RUNNER_TEMP/pins.tsv" latest all
-          echo "Cambios respecto de main:"; cat "$RUNNER_TEMP/pins.tsv" 2>/dev/null || echo "(ninguno)"
+          bash scripts/update-pins.sh apply "$RUNNER_TEMP/pins.tsv"
+          echo "Cambios respecto de main:"
+          if [[ -s "$RUNNER_TEMP/pins.tsv" ]]; then cat "$RUNNER_TEMP/pins.tsv"; else echo "(ninguno)"; fi
       - name: Abrir o actualizar el PR (nada si no cambió ninguna versión)
         timeout-minutes: 10
         env:

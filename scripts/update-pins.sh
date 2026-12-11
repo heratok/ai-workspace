@@ -7,14 +7,16 @@
 #   scripts/update-pins.sh [--target repo|env] choose <herramienta>         Muestra las últimas 5 y te deja elegir
 #   scripts/update-pins.sh [--target repo|env] set <herramienta> <versión|latest>   Fija esa versión
 #   scripts/update-pins.sh [--target repo|env] latest [herramienta|all]     Fija la última estable, sin preguntar
+#   scripts/update-pins.sh [--target repo|env] apply <informe>      Aplica exactamente los valores de un informe hecho con --report
 #   scripts/update-pins.sh --target env reset                     Quita del .env todas las versiones fijadas
 #
 # Herramientas: claude-code pi opencode pnpm playwright playwright-cli playwright-mcp (npm), uv mise tailscale
 # herdr gentle-ai doppler (releases de GitHub). agy NO se fija: siempre instala la última al construir.
 #
 # --report <archivo> (opcional, antes del comando): deja en ese archivo una línea por cada valor que cambia,
-#   "CLAVE<TAB>antes<TAB>ahora" (vacío si no cambió nada). Lo usa el job "pins" de .github/workflows/latest.yml
-#   para el cuerpo del PR que sube las versiones.
+#   "CLAVE<TAB>antes<TAB>ahora" (vacío si no cambió nada). Lo usa el job "smoke" de .github/workflows/latest.yml.
+#   apply <informe> vuelca esas líneas tal cual, sin consultar nada: así el job "pins" fija exactamente las
+#   versiones que se construyeron y se probaron en esa corrida (los sha256 de Herdr vienen en el informe).
 #
 # --target repo (por defecto, para mantenedores): reescribe Dockerfile, docker-compose.yml y env.example.
 # --target env  (lo usa "./setup.sh tools" en el servidor): escribe SOLO en el .env, sin tocar archivos del
@@ -253,6 +255,50 @@ set_pin() {   # set_pin <herramienta> <versión|latest>
   info "$id fijado en $S_VALP$ver$([[ "$TARGET" == env ]] && echo ' (en el .env)')"
 }
 
+# ---------------------------------------------------------------- aplicar un informe
+# El informe de --report no se recalcula: se vuelca. Sus líneas las escribió este mismo script al resolver las
+# versiones en otra copia (el smoke del CI), así que el que aplica fija EXACTAMENTE lo que se probó ahí.
+tool_of_key() {   # tool_of_key <CLAVE>: "herramienta<TAB>¿en Dockerfile?" de una clave del informe
+  local t
+  for t in "${TOOLS[@]}"; do
+    load_spec "$t"
+    if [[ "$S_KEY" == "$1" ]]; then printf '%s\t%s\n' "$t" "$S_INDF"; return 0; fi
+    if [[ "$t" == herdr && " ${HERDR_SHA_KEYS[*]} " == *" $1 "* ]]; then printf '%s\t%s\n' "$t" 1; return 0; fi
+  done
+  return 1
+}
+
+cmd_apply() {   # apply <informe>
+  local file="${1:-}" line spec key before now extra id indf n=0
+  [[ -n "$file" ]] || die "Uso: apply <informe> (lo genera --report)"
+  [[ -f "$file" ]] || die "No existe el informe: $file"
+  local -a pairs=() rows=()
+  while IFS= read -r line; do   # primero se valida TODO: si una línea no sirve, no se toca ningún archivo
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r key before now extra <<< "$line"
+    [[ -n "$key" && -n "$now" && -z "$extra" ]] || die "Línea inválida en $file: '$line' (formato: CLAVE<TAB>antes<TAB>ahora)"
+    spec="$(tool_of_key "$key")" || die "El informe nombra una clave que no es una versión fijada: $key"
+    IFS=$'\t' read -r id indf <<< "$spec"
+    load_spec "$id"
+    if [[ "$key" == "$S_KEY" ]]; then
+      now="${now#"$S_VALP"}"; now="$S_VALP$now"
+      valid_version "${now#"$S_VALP"}" || die "Versión inválida para $key en el informe: $now"
+    else
+      [[ "$now" =~ ^[0-9a-f]{64}$ ]] || die "Checksum inválido para $key en el informe: $now"
+    fi
+    rows+=("$key"$'\t'"$now")
+    pairs+=("$key" "$indf")
+  done < "$file"
+  if (( ${#pairs[@]} > 0 )); then check_targets "${pairs[@]}"; fi
+  for line in ${rows[@]+"${rows[@]}"}; do
+    IFS=$'\t' read -r key now <<< "$line"
+    spec="$(tool_of_key "$key")"; indf="${spec##*$'\t'}"
+    write_pin "$key" "$now" "$indf"; n=$((n + 1))
+  done
+  if (( n == 0 )); then info "El informe $file no trae cambios: no se tocó nada."
+  else info "Apliqué $n valor(es) del informe $file."; fi
+}
+
 # ---------------------------------------------------------------- comandos
 ver_gt() {   # ver_gt <a> <b>: ¿a > b? (x.y.z)
   awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
@@ -353,7 +399,7 @@ main() {
       --target)   TARGET="${2:?falta repo o env}"; shift 2 ;;
       --target=*) TARGET="${1#*=}"; shift ;;
       --report)   REPORT="${2:?falta el archivo}"; shift 2 ;;
-      --report=*) REPORT="${1#*=}"; shift ;;
+      --report=*) REPORT="${1#*=}"; [[ -n "$REPORT" ]] || die "falta el archivo"; shift ;;
       *) break ;;
     esac
   done
@@ -362,6 +408,7 @@ main() {
   local cmd="${1:-}"; shift || true
   case "$cmd" in
     check)   cmd_check "$@" ;;
+    apply)   [[ $# -le 1 ]] || die "Uso: apply <informe> (lo genera --report)"; cmd_apply "${1:-}" ;;
     list)    cmd_list "$@" ;;
     choose)  cmd_choose "$@" ;;
     set)     [[ $# -eq 2 ]] || die "Uso: set <herramienta> <versión|latest>"; set_pin "$1" "$2" ;;
