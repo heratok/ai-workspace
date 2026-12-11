@@ -464,6 +464,45 @@ t_real_latest_is_the_newest_stable_release() {
   assert_eq "gentle-ai: la última estable real" "4.1.1" "$(tsv_field gentle-ai 4 "$out")"
 }
 
+# ------------------------------------------------- --report: lo que cambió (lo usa el PR automático del CI)
+t_report_lists_only_the_values_that_change() {
+  mk_root
+  pin --report "$TMP/r1.tsv" latest all </dev/null >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "clave, antes y ahora de cada valor que cambia (y solo esos)" \
+    $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310\nPLAYWRIGHT_VERSION\t1.64.0\t1.65.0\nMISE_VERSION\tv2026.10.8\tv2026.10.9\nDOPPLER_VERSION\t3.77.0\t3.78.0' \
+    "$(cat "$TMP/r1.tsv")"
+}
+
+t_report_is_empty_when_the_pins_are_already_the_latest() {
+  mk_root
+  pin set claude-code 2.1.310 >/dev/null; pin set playwright 1.65.0 >/dev/null
+  pin set mise 2026.10.9 >/dev/null; pin set doppler 3.78.0 >/dev/null
+  pin --report "$TMP/r2.tsv" latest all </dev/null >/dev/null; assert_eq "código de salida" "0" "$?"
+  [[ -f "$TMP/r2.tsv" ]] && ok || nok "el informe debe existir (vacío) aunque no haya cambios"
+  [[ ! -s "$TMP/r2.tsv" ]] && ok || nok "no debía anotar nada: $(cat "$TMP/r2.tsv")"
+}
+
+t_report_includes_the_herdr_checksums_that_change() {
+  mk_root
+  seed_pin HERDR_VERSION 0.9.3; seed_pin HERDR_SHA256_AMD64 "$SHA_A"; seed_pin HERDR_SHA256_ARM64 "$SHA_B"
+  pin --report "$TMP/r3.tsv" latest herdr </dev/null >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "la versión y los dos checksums" "HERDR_VERSION HERDR_SHA256_AMD64 HERDR_SHA256_ARM64" "$(cut -f1 "$TMP/r3.tsv" | paste -sd' ')"
+  assert_has "antes y ahora de la versión" "$(cat "$TMP/r3.tsv")" $'HERDR_VERSION\t0.9.3\t0.9.4'
+  assert_has "antes y ahora del sha amd64" "$(cat "$TMP/r3.tsv")" "HERDR_SHA256_AMD64"$'\t'"$SHA_A"$'\t'"$SHA_C"
+}
+
+t_report_works_with_the_env_target() {
+  mk_root
+  pin --target env --report "$TMP/r4.tsv" set claude-code latest >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "el antes sale del repo cuando el .env no lo fija" $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310' "$(cat "$TMP/r4.tsv")"
+  assert_eq "y escribe en el .env" "2.1.310" "$(dotenv_value CLAUDE_CODE_VERSION)"
+}
+
+t_help_documents_the_report() {
+  local out; out="$(bash "$SCRIPT" --help 2>&1)"
+  assert_has "--report en la ayuda" "$out" "--report"
+}
+
 for t in t_script_exists_and_has_help t_list_herdr_shows_five_stable_versions_newest_first t_list_accepts_a_custom_count \
          t_list_gentle_ai_skips_prereleases t_set_herdr_updates_version_and_both_checksums_everywhere \
          t_set_herdr_does_not_touch_other_pins t_set_herdr_unknown_version_fails_and_changes_nothing \
@@ -481,7 +520,9 @@ for t in t_script_exists_and_has_help t_list_herdr_shows_five_stable_versions_ne
          t_list_npm_shows_stable_versions_newest_first_without_prereleases t_list_mise_shows_values_with_the_v t_reset_removes_only_pin_overrides_from_dotenv \
          t_reset_needs_the_env_target t_latest_all_in_env_target_updates_enabled_tools_and_skips_disabled_ones \
          t_runs_without_perl_check_list_and_set t_runs_without_perl_env_target_and_reset t_dotenv_keeps_its_permissions_and_a_missing_final_newline_is_handled \
-         t_parses_real_github_releases_with_spaces_and_previews t_real_herdr_digests_are_extracted_from_the_real_release_document t_real_latest_is_the_newest_stable_release; do
+         t_parses_real_github_releases_with_spaces_and_previews t_real_herdr_digests_are_extracted_from_the_real_release_document t_real_latest_is_the_newest_stable_release \
+         t_report_lists_only_the_values_that_change t_report_is_empty_when_the_pins_are_already_the_latest \
+         t_report_includes_the_herdr_checksums_that_change t_report_works_with_the_env_target t_help_documents_the_report; do
   run "$t"
 done
 

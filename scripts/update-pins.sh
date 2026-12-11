@@ -12,6 +12,10 @@
 # Herramientas: claude-code pi opencode pnpm playwright playwright-cli playwright-mcp (npm), uv mise tailscale
 # herdr gentle-ai doppler (releases de GitHub). agy NO se fija: siempre instala la última al construir.
 #
+# --report <archivo> (opcional, antes del comando): deja en ese archivo una línea por cada valor que cambia,
+#   "CLAVE<TAB>antes<TAB>ahora" (vacío si no cambió nada). Lo usa el job "pins" de .github/workflows/latest.yml
+#   para el cuerpo del PR que sube las versiones.
+#
 # --target repo (por defecto, para mantenedores): reescribe Dockerfile, docker-compose.yml y env.example.
 # --target env  (lo usa "./setup.sh tools" en el servidor): escribe SOLO en el .env, sin tocar archivos del
 #   repo (así "upgrade" no ve cambios locales) y omite los componentes desactivados (INSTALL_*=false).
@@ -26,6 +30,7 @@ set -Eeuo pipefail
 ROOT="${PINS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ENV_FILE="${PINS_ENV:-$ROOT/.env}"
 TARGET=repo
+REPORT=""
 DEFAULT_COUNT=5
 TOOLS=(claude-code pi opencode pnpm playwright playwright-cli playwright-mcp uv mise tailscale herdr gentle-ai doppler)
 HERDR_SHA_KEYS=(HERDR_SHA256_AMD64 HERDR_SHA256_ARM64)
@@ -175,7 +180,21 @@ write_env() {   # write_env <CLAVE> <valor>: reemplaza la línea o la agrega al 
     printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"
   fi
 }
-write_pin() { if [[ "$TARGET" == env ]]; then write_env "$1" "$2"; else write_repo "$1" "$2" "${3:-1}"; fi; }
+write_pin() {   # write_pin <CLAVE> <valor> [¿en Dockerfile?]
+  local before
+  if [[ "$TARGET" == env ]]; then
+    before="$(env_get "$1")"; [[ -n "$before" ]] || before="$(repo_value "$1")"
+    write_env "$1" "$2"
+  else
+    before="$(repo_value "$1")"
+    write_repo "$1" "$2" "${3:-1}"
+  fi
+  report_pin "$1" "$before" "$2"
+}
+report_pin() {   # report_pin <CLAVE> <antes> <ahora>: con --report, una línea por valor que cambia
+  [[ -n "$REPORT" && "$2" != "$3" ]] || return 0
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$REPORT"
+}
 
 check_targets() {   # cada clave debe poder escribirse: si no, no se toca nada
   local k indf
@@ -333,10 +352,13 @@ main() {
     case "$1" in
       --target)   TARGET="${2:?falta repo o env}"; shift 2 ;;
       --target=*) TARGET="${1#*=}"; shift ;;
+      --report)   REPORT="${2:?falta el archivo}"; shift 2 ;;
+      --report=*) REPORT="${1#*=}"; shift ;;
       *) break ;;
     esac
   done
   [[ "$TARGET" == repo || "$TARGET" == env ]] || die "--target debe ser repo o env"
+  [[ -z "$REPORT" ]] || : > "$REPORT" || die "No pude escribir el informe en $REPORT"
   local cmd="${1:-}"; shift || true
   case "$cmd" in
     check)   cmd_check "$@" ;;

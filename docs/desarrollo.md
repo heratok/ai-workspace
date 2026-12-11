@@ -15,6 +15,18 @@ Cada push a `main`, cada pull request y la ejecución manual pasan por `.github/
 
 **Aviso temprano con las últimas versiones** (`.github/workflows/latest.yml`): todos los días (y a mano con *Run workflow*) pasa las versiones fijadas a las últimas con `scripts/update-pins.sh latest all`, solo en la copia del runner, sin commit. Después construye la imagen sin caché con todos los componentes (opencode, agy y SQL Server tools incluidos) y corre `scripts/smoke-in-image.sh` dentro, como `ai`. Ese script comprueba que estén las herramientas, corre `ws-tools sync` como en el primer arranque, prueba `--version` de cada CLI de agente y abre Chromium con la librería `playwright` y con `playwright-cli`. Si falla, abre un issue ("Las últimas versiones de las herramientas rompen la imagen") con las versiones que cambiaron y los problemas encontrados, o comenta en el que ya está abierto; cuando vuelve a pasar, lo cierra. La imagen de prueba nunca se publica. Así, una versión nueva que rompe algo se ve antes de fijarla con `update-pins` o de que alguien la elija con `./setup.sh tools`.
 
+**PR automático con las versiones nuevas** (`latest.yml`, job `pins`): si el smoke anterior terminó bien y `scripts/update-pins.sh --report <archivo> latest all` deja valores distintos a los fijados, un job aparte sube esos pines en la rama `bot/pin-bump` (siempre la misma, forzada en cada corrida: nunca hay dos PR abiertos) con un commit `chore(pins): ...` y abre un PR contra `main`, o actualiza el que ya está abierto. El cuerpo lista lo que cambia variable por variable (`CLAVE: antes -> ahora`, con los `sha256` de Herdr incluidos) y enlaza la corrida que lo probó. Sin diferencias, o si el smoke falló, no se toca nada. Es el **único** job con `contents: write` y `pull-requests: write`; el smoke conserva `contents: read` e `issues: write`.
+
+Para que ese PR lance el CI solo, crea un token **fine-grained** y guárdalo como secreto `PINS_BOT_TOKEN`:
+
+1. GitHub → tu avatar → *Settings* → *Developer settings* → *Personal access tokens* → *Fine-grained tokens* → *Generate new token*.
+2. *Repository access*: **Only select repositories** → `heratok/ai-workspace` (nada más).
+3. *Permissions* → *Repository permissions*: **Contents: Read and write** y **Pull requests: Read and write**. El resto, sin tocar.
+4. *Expiration*: corta (90 días va bien; apunta la fecha para renovarlo). *Generate token* y copia el valor: no se vuelve a mostrar.
+5. En el repo: *Settings* → *Secrets and variables* → *Actions* → *New repository secret* → nombre `PINS_BOT_TOKEN`, valor el token.
+
+Sin ese secreto el job usa el `GITHUB_TOKEN` del repo: el PR se abre igual, pero GitHub **no** dispara workflows con los eventos de ese token, así que el CI de ese PR hay que arrancarlo a mano (*Actions* → *ci* → *Run workflow*, o cerrando y reabriendo el PR) y el repo necesita activada la opción *Settings* → *Actions* → *General* → **Allow GitHub Actions to create and approve pull requests**. Con el PAT el PR llega con el CI ya en marcha: solo queda revisarlo (el smoke diario ya probó esas versiones) y mergearlo o cerrarlo.
+
 Cada paso tiene su `timeout-minutes` (una prueba colgada no consume el job entero) y un push nuevo a la misma rama cancela la corrida anterior (`concurrency`). Las acciones (`actions/checkout`, `actions/setup-node`, `docker/setup-buildx-action`, `docker/build-push-action`) están fijadas por SHA y las imágenes de herramientas (`koalaman/shellcheck`, `hadolint/hadolint`, `aquasec/trivy`) por tag **y digest**: al subir una, cambia los dos.
 
 **Dependabot** (`.github/dependabot.yml`) revisa **cada semana** cuatro ecosistemas, cada uno con su prefijo de commit (`ci`, `build`, `fix(deps)`):
