@@ -15,7 +15,16 @@ Cada push a `main`, cada pull request y la ejecución manual pasan por `.github/
 
 **Aviso temprano con las últimas versiones** (`.github/workflows/latest.yml`): todos los días (y a mano con *Run workflow*) pasa las versiones fijadas a las últimas con `scripts/update-pins.sh latest all`, solo en la copia del runner, sin commit. Después construye la imagen sin caché con todos los componentes (opencode, agy y SQL Server tools incluidos) y corre `scripts/smoke-in-image.sh` dentro, como `ai`. Ese script comprueba que estén las herramientas, corre `ws-tools sync` como en el primer arranque, prueba `--version` de cada CLI de agente y abre Chromium con la librería `playwright` y con `playwright-cli`. Si falla, abre un issue ("Las últimas versiones de las herramientas rompen la imagen") con las versiones que cambiaron y los problemas encontrados, o comenta en el que ya está abierto; cuando vuelve a pasar, lo cierra. La imagen de prueba nunca se publica. Así, una versión nueva que rompe algo se ve antes de fijarla con `update-pins` o de que alguien la elija con `./setup.sh tools`.
 
-Cada paso tiene su `timeout-minutes` (una prueba colgada no consume el job entero) y un push nuevo a la misma rama cancela la corrida anterior (`concurrency`). Las acciones (`actions/checkout`, `actions/setup-node`, `docker/setup-buildx-action`, `docker/build-push-action`) están fijadas por SHA y las imágenes de herramientas (`koalaman/shellcheck`, `hadolint/hadolint`, `aquasec/trivy`) por tag **y digest**: al subir una, cambia los dos. Dependabot revisa cada semana las acciones de `.github/workflows/`, la imagen base, las imágenes del compose y las dependencias npm de `landing/` (parches y menores en un solo PR) (`.github/dependabot.yml`). Si el CI sale en rojo, no hagas `upgrade` hasta que se corrija.
+Cada paso tiene su `timeout-minutes` (una prueba colgada no consume el job entero) y un push nuevo a la misma rama cancela la corrida anterior (`concurrency`). Las acciones (`actions/checkout`, `actions/setup-node`, `docker/setup-buildx-action`, `docker/build-push-action`) están fijadas por SHA y las imágenes de herramientas (`koalaman/shellcheck`, `hadolint/hadolint`, `aquasec/trivy`) por tag **y digest**: al subir una, cambia los dos.
+
+**Dependabot** (`.github/dependabot.yml`) revisa **cada semana** cuatro ecosistemas, cada uno con su prefijo de commit (`ci`, `build`, `fix(deps)`):
+
+- las acciones de `.github/workflows/` (`github-actions`, fijadas por SHA);
+- la imagen base del `Dockerfile` (`docker`); un salto de **versión mayor de Debian** está ignorado a propósito, porque cambia los repos externos y los nombres de paquetes: se hace a mano con un build completo (como en `odd/tasks/debian-13-migration.md`). Los parches de la versión actual sí llegan;
+- las imágenes del `docker-compose.yml` (`docker-compose`);
+- las dependencias npm de `landing/` (`npm`): los parches y menores llegan agrupados en **un solo PR** y las actualizaciones de seguridad, aparte.
+
+Dependabot **no** ve las imágenes fijadas en los `run:` de los workflows (`koalaman/shellcheck`, `hadolint/hadolint`, `aquasec/trivy`): esas se suben a mano. Si el CI sale en rojo, no hagas `upgrade` hasta que se corrija.
 
 ## Migración desde v1
 
@@ -41,7 +50,9 @@ Cada paso tiene su `timeout-minutes` (una prueba colgada no consume el job enter
 | `lib/maintenance.sh` | Migraciones, limpieza, `upgrade` y `rollback` |
 | `lib/backup.sh` | Respaldo y restauración |
 | `lib/uninstall.sh` | Desinstalación |
+| `lib/tools.sh` | Versiones nuevas de las herramientas (`./setup.sh tools`) y el aviso del menú |
+| `lib/image.sh` | De dónde sale la imagen: la publicada en GHCR o un build en el servidor |
 
-Para añadir un módulo: crea `lib/nombre.sh` con `# shellcheck shell=bash` en la cabecera, cárgalo en `setup.sh` (en la posición correcta), añádelo a `check_files` y a la lista de `tests/modules.test.sh`. `setup.sh` termina con `main "$@"; exit` a propósito: `upgrade` reemplaza el archivo mientras corre y bash no debe leer ni un byte más después.
+Para añadir un módulo: crea `lib/nombre.sh` con `# shellcheck shell=bash` en la cabecera, cárgalo en `setup.sh` (en la posición correcta), añádelo a `check_files`, a la tabla de arriba y a la lista de `tests/modules.test.sh`. `setup.sh` termina con `main "$@"; exit` a propósito: `upgrade` reemplaza el archivo mientras corre y bash no debe leer ni un byte más después.
 
 ShellCheck corre en el CI como contenedor fijado (`koalaman/shellcheck:v0.11.0`) a nivel `warning` y con `-x`, para seguir los `source` y analizar los módulos como un conjunto. Los módulos de `lib/` se revisan además uno por uno (con `-x` solo se siguen, no se informan sus avisos), excluyendo SC2034/SC2154: sus variables globales (colores, datos de la instancia) se definen o se usan en `setup.sh`.

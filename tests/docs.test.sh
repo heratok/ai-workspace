@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Pruebas de la documentación: README corto + docs/ con enlaces que no se rompen.
+# Pruebas de la documentación: README corto, docs/ con enlaces que no se rompen y la
+# tabla de módulos de docs/desarrollo.md al día con los que carga setup.sh.
 #
 #   bash tests/docs.test.sh
 #
@@ -78,13 +79,35 @@ t_key_sections_survive_the_split() {
   done
 }
 
+sourced_modules() {   # módulos que setup.sh carga de verdad (líneas source, no la cabecera de shellcheck)
+  grep -oE 'lib/[a-z0-9-]+\.sh' "$ROOT/setup.sh" | sed -E 's#^lib/##; s#\.sh$##' | sort -u
+}
+
+documented_modules() {   # filas de la tabla "Módulo | Contenido" (una por módulo)
+  grep -oE '^\| `lib/[a-z0-9-]+\.sh`' "$DOCS/desarrollo.md" | sed -E 's#^\| `lib/([a-z0-9-]+)\.sh`$#\1#' | sort -u
+}
+
+t_module_table_lists_every_module_setup_loads() {
+  local m listed; listed="$(documented_modules)"
+  while IFS= read -r m; do
+    [[ -n "$m" ]] || continue
+    grep -qxF -- "$m" <<< "$listed" && ok || nok "docs/desarrollo.md no lista lib/$m.sh en la tabla de módulos (setup.sh lo carga)"
+  done < <(sourced_modules)
+  # y al revés: la tabla no debe listar módulos que setup.sh ya no carga
+  while IFS= read -r m; do
+    [[ -n "$m" ]] || continue
+    sourced_modules | grep -qxF -- "$m" && ok || nok "docs/desarrollo.md lista lib/$m.sh pero setup.sh no lo carga"
+  done <<< "$listed"
+}
+
 t_code_points_to_the_new_config_doc() {
   grep -q 'docs/configuracion.md' "$ROOT/docker-compose.yml" && ok || nok "docker-compose.yml debe apuntar a docs/configuracion.md"
   grep -q 'docs/configuracion.md' "$ROOT/setup.sh" && ok || nok "setup.sh debe apuntar a docs/configuracion.md"
 }
 
 for t in t_readme_is_short t_every_doc_exists_and_is_linked_from_readme t_every_doc_links_back_to_the_readme \
-         t_all_relative_links_and_anchors_resolve t_key_sections_survive_the_split t_code_points_to_the_new_config_doc; do
+         t_all_relative_links_and_anchors_resolve t_key_sections_survive_the_split t_code_points_to_the_new_config_doc \
+         t_module_table_lists_every_module_setup_loads; do
   run "$t"
 done
 

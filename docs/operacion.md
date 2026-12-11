@@ -14,6 +14,7 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 | `install` | Instala o reinstala todo. Con `--alias NOMBRE` crea una instancia aislada (lo normal es usar `install.sh`). También acepta `--authkey`, `--pubkey`, `--mem`, `--cpus` y `--foreground` |
 | `progress` | Ver en vivo el progreso (o el resultado) de la última instalación o actualización, por ejemplo tras reconectar |
 | `upgrade` | **Descarga lo último de GitHub**, migra y reconstruye (ver [Actualizar](#actualizar-a-la-última-versión)) |
+| `self-update` | Alias de `upgrade`: hace exactamente lo mismo y acepta las mismas opciones. Solo existe en `setup.sh` (`aiws self-update` responde "Comando desconocido": usa `aiws upgrade`) |
 | `update` | Reconstruye la imagen sin caché **con las versiones fijadas** (las de tu `.env` o, si no hay, las del repo). Si incluiste `agy` en la imagen, trae su última versión. Para versiones nuevas de las herramientas, usa `tools` |
 | `tools [--yes] [--reset]` | Busca versiones nuevas de las herramientas (npm y GitHub), muestra una tabla con lo que hay en la imagen, lo fijado y lo último, y te deja elegir cuáles aplicar: se guardan en el `.env` (nunca en los archivos del repo) y ofrece reconstruir. `--yes` aplica todo y reconstruye; `--reset` quita las versiones del `.env` y vuelve a las del repo. Al abrir el menú avisa si hay versiones nuevas (opción 11) |
 | `rollback [--yes]` | Vuelve a la versión anterior al último `upgrade` y reconstruye. Si tienes cambios locales en archivos del repo los guarda con `git stash` (pregunta antes, como `upgrade`; `--yes` no pregunta) |
@@ -32,6 +33,7 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 | `down` | Detiene los contenedores; los volúmenes se conservan |
 | `uninstall` | Quita contenedores, red e imagen. **Conserva** datos, `.env` e identidades; `install` lo deja como estaba |
 | `uninstall --all` | **Borra todo**: proyectos, home, bases de datos, identidad SSH, el equipo en Tailscale y `.env`. Ofrece respaldo y pide escribir `BORRAR`. Si algún volumen no se puede borrar (p. ej. lo usa otro contenedor), lo nombra, conserva `.env` y el registro de la instancia y termina con error: corrige y repítelo |
+| `purge` | Alias de `uninstall --all`: borra todo con las mismas confirmaciones y conserva las mismas garantías. También existe en `aiws` (`aiws purge NOMBRE`) |
 
 ### Actualizar a la última versión
 
