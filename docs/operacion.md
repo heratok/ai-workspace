@@ -10,7 +10,7 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 
 | Comando | Para qué |
 |---|---|
-| `setup.sh` | **Menú**: instalar o actualizar, ver el progreso, estado, agregar clave SSH, respaldar, desinstalar. Si hay una instalación en curso, lo avisa y la opción por defecto es ver el progreso |
+| `setup.sh` | **Menú**: instalar o actualizar, ver el progreso, estado, agregar clave SSH, respaldar, restaurar el último respaldo (opción 12), desinstalar. Si hay una instalación en curso, lo avisa y la opción por defecto es ver el progreso |
 | `install` | Instala o reinstala todo. Con `--alias NOMBRE` crea una instancia aislada (lo normal es usar `install.sh`). También acepta `--authkey`, `--pubkey`, `--mem`, `--cpus` y `--foreground` |
 | `progress` | Ver en vivo el progreso (o el resultado) de la última instalación o actualización, por ejemplo tras reconectar |
 | `upgrade` | **Descarga lo último de GitHub**, migra y reconstruye (ver [Actualizar](#actualizar-a-la-última-versión)) |
@@ -20,7 +20,7 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 | `components` | Elige qué agentes y herramientas trae la imagen (y reconstruye) |
 | `resources [--mem 4g --cpus 2 ...]` | Ver límites y uso real, o cambiarlos sin reconstruir (`--set` pregunta cada valor, `--no-apply` solo guarda) |
 | `backup` | Respalda el home y los proyectos (incluidas las bases de `devdb`) en `./backups/*.tar.gz`, con su checksum `.sha256`. Los archivos son del usuario que ejecuta `setup.sh`, con permisos 600. Se escribe como `.partial` y solo se renombra al terminar bien: si falla no queda ningún respaldo con nombre válido y las bases locales se vuelven a arrancar. Conserva los últimos 5 respaldos (`AIWS_BACKUP_KEEP`); cada `.sha256` se borra junto con su respaldo |
-| `restore [ARCHIVO] [--yes]` | Restaura un respaldo (por defecto el más reciente de la instancia). Verifica el checksum, rechaza respaldos de otra instancia, **reemplaza** el contenido de home y proyectos y antes hace un respaldo de seguridad del estado actual (ese respaldo no borra respaldos viejos). Si la extracción falla, vuelve al respaldo de seguridad y termina con error. Si el workspace está corriendo lo detiene y lo vuelve a arrancar |
+| `restore [ARCHIVO] [--yes]` | Restaura un respaldo (por defecto el más reciente de la instancia). Verifica el checksum, rechaza respaldos de otra instancia, **reemplaza** el contenido de home y proyectos y antes hace un respaldo de seguridad del estado actual (ese respaldo no borra respaldos viejos). Si la extracción falla, vuelve al respaldo de seguridad y termina con error. Si el workspace está corriendo lo detiene y lo vuelve a arrancar. En el menú: opción 12 (el más reciente, con confirmación) |
 | `clean [--deep]` | Limpia imágenes viejas y logs antiguos (los respaldos solo rotan con `backup`) |
 | `migrate` | Aplica manualmente las migraciones pendientes |
 | `add-key` | Autoriza una clave SSH. Sin argumento la pide para **pegar**; también acepta `'ssh-ed25519 AAAA...'`, `RUTA.pub` o `github:usuario` |

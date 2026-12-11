@@ -98,6 +98,7 @@ menu() {
   9) Desinstalar (conserva datos)
  10) Desinstalar TODO (borra datos)
  11) Buscar actualizaciones de herramientas
+ 12) Restaurar el respaldo más reciente (pide confirmación)
   0) Salir
 EOF
   local opt def=""; [[ "$running" == true ]] && def=3
@@ -115,6 +116,7 @@ EOF
     9) main uninstall ;;
     10) main uninstall --all ;;
     11) main tools ;;
+    12) main restore ;;
     *) info "Nada que hacer." ;;
   esac
 }

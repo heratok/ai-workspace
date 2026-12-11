@@ -291,6 +291,14 @@ t_menu_shows_the_notice_and_the_new_option() {
   assert_eq "la opción 11 llama a tools" "main tools" "$(cat "$SB/main.log" 2>/dev/null)"
 }
 
+t_menu_offers_restore_of_the_latest_backup() {
+  load_tools
+  main() { echo "main $*" >> "$SB/main.log"; }
+  local out; out="$(echo 12 | menu 2>&1)"
+  assert_has "opción 12" "$out" "12) Restaurar el respaldo más reciente"
+  assert_eq "la opción 12 llama a restore" "main restore" "$(cat "$SB/main.log" 2>/dev/null)"
+}
+
 t_main_dispatches_the_tools_command() {
   load_tools
   local out; out="$(main tools --nope </dev/null 2>&1)"; local rc=$?
@@ -434,7 +442,7 @@ for t in t_tools_shows_the_table_with_outdated_tools t_tools_enter_means_no_chan
          t_notice_is_silent_and_harmless_when_the_check_fails t_notice_falls_back_to_a_stale_cache_when_offline \
          t_notice_says_nothing_when_everything_is_up_to_date t_notice_can_be_disabled \
          t_notice_never_blocks_longer_than_its_timeout t_notice_does_not_retry_right_after_a_failed_check t_notice_needs_an_installed_instance \
-         t_menu_shows_the_notice_and_the_new_option t_main_dispatches_the_tools_command t_help_and_aiws_know_about_tools \
+         t_menu_shows_the_notice_and_the_new_option t_menu_offers_restore_of_the_latest_backup t_main_dispatches_the_tools_command t_help_and_aiws_know_about_tools \
          t_a_fresh_dotenv_copied_from_env_example_has_no_pins t_migration_removes_pins_equal_to_the_repo_defaults_and_keeps_the_rest \
          t_migration_handles_the_herdr_group_as_a_unit t_migration_is_idempotent_and_survives_a_missing_dotenv \
          t_after_the_migration_tools_marks_the_kept_pin_as_an_override t_tools_menu_notice_and_migration_work_without_perl t_migration_removes_the_former_floating_default_of_tailscale \

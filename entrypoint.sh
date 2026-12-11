@@ -89,10 +89,14 @@ for tool in "${SELF_UPDATING_TOOLS[@]}"; do
       head -n1 "$out" | grep -oE "[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?" | head -n1
       rm -f "$out"
     }
-    newer() {   # ¿$1 es más nueva que $2? Una prerelease (x.y.z-rc.1) es anterior a su versión final (x.y.z)
+    newer() {   # ¿$1 es más nueva que $2? x.y.z-rc.1 < x.y.z-rc.2 < x.y.z (igual que config/ws-tools)
       [[ "$1" != "$2" ]] || return 1
       local a="${1%%-*}" b="${2%%-*}"
-      if [[ "$a" == "$b" ]]; then [[ "$1" != *-* && "$2" == *-* ]]; return; fi
+      if [[ "$a" == "$b" ]]; then
+        [[ "$1" != *-* ]] && return 0
+        [[ "$2" != *-* ]] && return 1
+        [[ "$(printf "%s\n%s\n" "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; return
+      fi
       [[ "$(printf "%s\n%s\n" "$a" "$b" | sort -V | tail -n1)" == "$a" ]]
     }
     new="$(ver "$src")"; [[ -n "$new" ]] || exit 0

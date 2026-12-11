@@ -69,9 +69,11 @@ Each item names its evidence; re-check it before starting, the code may have mov
 - Landing: no meta description / Open Graph / canonical / favicon (`layouts/Base.astro`); tabs do not
   follow the ARIA tabs pattern (`pages/index.astro`, `components/Diagrama.astro`); Google Fonts
   render-blocking without `preconnect` to `fonts.gstatic.com`.
-- Stale tasks: `odd/tasks/multi-instance.md` T6 and `odd/tasks/tools-updates.md` T5 look done;
-  `odd/tasks/debian-13-migration.md` B1-B5 pending.
+- ~~Stale tasks~~ reconciled 2026-12-11: `multi-instance.md` T6 (c804680), `tools-updates.md` T5
+  (30e4a87, fdec9e6) and `debian-13-migration.md` B1-B5 are all checked off; Herdr, Gentle AI,
+  Doppler and agy are pinned in the Dockerfile (agy optional, off by default).
 
 ## Operational (test server, not code)
-- The real instance `ai-workspace` on the test VPS is down since 2026-10-20: its Tailscale sidecar
-  restart-loops waiting for device approval in the Tailscale admin console.
+- ~~The real instance `ai-workspace` on the test VPS is down since 2026-10-20: its Tailscale sidecar
+  restart-loops waiting for device approval in the Tailscale admin console.~~ Resolved (user
+  confirmed 2026-12-11).
