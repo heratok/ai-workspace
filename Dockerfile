@@ -100,8 +100,20 @@ RUN case "$(dpkg --print-architecture)" in \
 # 3. Gestores sin root: uv (Python) y mise (otros runtimes por usuario/proyecto)
 # ---------------------------------------------------------------------------
 COPY --from=uv /uv /uvx /usr/local/bin/
+# mise: binario de la release fijada verificado con el SHA256 de su arquitectura (no se ejecuta su instalador en vivo).
+# Cámbialo con scripts/update-pins.sh: mantiene la versión y sus checksums juntos.
 ARG MISE_VERSION=v2026.10.8
-RUN curl -fsSL https://mise.run | MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+ARG MISE_SHA256_AMD64=c72477ae6c3a8e7d817a322f43da70e4643e75ee5c21265f1c19c894273b7428
+ARG MISE_SHA256_ARM64=6ee0bd8173f1347514f4974d55fb1fae13aa7f6de0a55338adbefa0667cad7e5
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) a=x64; sha="${MISE_SHA256_AMD64}" ;; \
+      arm64) a=arm64; sha="${MISE_SHA256_ARM64}" ;; \
+      *) echo "arquitectura no soportada"; exit 1 ;; \
+    esac \
+ && v="v${MISE_VERSION#v}" \
+ && curl -fsSL --retry 3 -o /usr/local/bin/mise "https://github.com/jdx/mise/releases/download/${v}/mise-${v}-linux-${a}" \
+ && echo "${sha}  /usr/local/bin/mise" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/mise \
  && mise --version && uv --version
 
 # ---------------------------------------------------------------------------
@@ -152,7 +164,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 # ---------------------------------------------------------------------------
 # 7. Binarios de releases fijadas, verificados con su checksum (sin ejecutar instaladores en vivo).
-#    Van en /usr/local/bin para que sobrevivan al volumen ai_home.
+#    Van en /usr/local/bin para que sobrevivan al volumen ai_home. Cada uno se verifica con el SHA256 de su arquitectura
+#    fijado aquí (GitHub lo publica como "digest" de cada archivo de la release).
 #    Cámbialos con scripts/update-pins.sh (list / choose / set / latest), no a mano.
 # ---------------------------------------------------------------------------
 # Herdr (runtime persistente para agentes, https://herdr.dev): SHA256 de cada binario (GitHub los publica como "digest")
@@ -172,29 +185,41 @@ RUN if [[ "${INSTALL_HERDR}" == "true" ]]; then \
    && herdr --version; \
     fi
 
-# Gentle AI: archivo de la release fijada verificado con el checksums.txt de esa release
+# Gentle AI: archivo de la release fijada verificado con el SHA256 de su arquitectura (no con el checksums.txt de esa release)
 ARG INSTALL_GENTLE_AI=true
 ARG GENTLE_AI_VERSION=4.6.0
+ARG GENTLE_AI_SHA256_AMD64=c645e8551f6e3f79831b142a6b087795dc3217e02e9dafb5b701dc4373b33e7d
+ARG GENTLE_AI_SHA256_ARM64=ab5a2f55ff41281bc41baea2ec730dcb05e8f55f3a9eea201c001693be490d32
 RUN if [[ "${INSTALL_GENTLE_AI}" == "true" ]]; then \
-      f="gentle-ai_${GENTLE_AI_VERSION}_linux_$(dpkg --print-architecture).tar.gz" \
-   && base="https://github.com/Gentleman-Programming/gentle-ai/releases/download/v${GENTLE_AI_VERSION}" \
+      case "$(dpkg --print-architecture)" in \
+        amd64) a=amd64; sha="${GENTLE_AI_SHA256_AMD64}" ;; \
+        arm64) a=arm64; sha="${GENTLE_AI_SHA256_ARM64}" ;; \
+        *) echo "arquitectura no soportada"; exit 1 ;; \
+      esac \
+   && f="gentle-ai_${GENTLE_AI_VERSION}_linux_${a}.tar.gz" \
    && cd /tmp \
-   && curl -fsSLO --retry 3 "${base}/${f}" \
-   && curl -fsSL --retry 3 "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c - \
+   && curl -fsSLO --retry 3 "https://github.com/Gentleman-Programming/gentle-ai/releases/download/v${GENTLE_AI_VERSION}/${f}" \
+   && echo "${sha}  ${f}" | sha256sum -c - \
    && tar -xzf "${f}" -C /usr/local/bin gentle-ai \
    && rm -f "${f}" \
    && gentle-ai --version; \
     fi
 
-# Doppler CLI (gestor de secretos, https://docs.doppler.com): tarball de su release fijada verificado con su checksums.txt
+# Doppler CLI (gestor de secretos, https://docs.doppler.com): tarball de su release fijada verificado con el SHA256 de su arquitectura
 ARG INSTALL_DOPPLER=true
 ARG DOPPLER_VERSION=3.77.0
+ARG DOPPLER_SHA256_AMD64=92587cb89c2ff82fc2ddec2b2a9f275ff320994a44e16cd9310b55a429a82084
+ARG DOPPLER_SHA256_ARM64=3aa603d60bc8502ec67d9a57e917925f357ac2822eead484acda3875fe6a4d95
 RUN if [[ "${INSTALL_DOPPLER}" == "true" ]]; then \
-      f="doppler_${DOPPLER_VERSION}_linux_$(dpkg --print-architecture).tar.gz" \
-   && base="https://github.com/DopplerHQ/cli/releases/download/${DOPPLER_VERSION}" \
+      case "$(dpkg --print-architecture)" in \
+        amd64) a=amd64; sha="${DOPPLER_SHA256_AMD64}" ;; \
+        arm64) a=arm64; sha="${DOPPLER_SHA256_ARM64}" ;; \
+        *) echo "arquitectura no soportada"; exit 1 ;; \
+      esac \
+   && f="doppler_${DOPPLER_VERSION}_linux_${a}.tar.gz" \
    && cd /tmp \
-   && curl -fsSLO --retry 3 "${base}/${f}" \
-   && curl -fsSL --retry 3 "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c - \
+   && curl -fsSLO --retry 3 "https://github.com/DopplerHQ/cli/releases/download/${DOPPLER_VERSION}/${f}" \
+   && echo "${sha}  ${f}" | sha256sum -c - \
    && tar -xzf "${f}" -C /usr/local/bin doppler \
    && rm -f "${f}" \
    && doppler --version; \

@@ -23,7 +23,8 @@ source "$ROOT/tests/helpers/asserts.sh"
 default_of() { sed -n -E "s/^ARG $1=\"?([^\" ]*)\"?.*/\1/p" "$DOCKERFILE" | head -n1; }
 
 PIN_ARGS=(CLAUDE_CODE_VERSION PI_VERSION OPENCODE_VERSION PNPM_VERSION PLAYWRIGHT_VERSION PLAYWRIGHT_CLI_VERSION PLAYWRIGHT_MCP_VERSION UV_VERSION MISE_VERSION HERDR_VERSION GENTLE_AI_VERSION DOPPLER_VERSION)
-SHA_ARGS=(HERDR_SHA256_AMD64 HERDR_SHA256_ARM64)
+SHA_TOOLS=(HERDR MISE GENTLE_AI DOPPLER)   # binarios verificados con un SHA256 fijado en el repo por arquitectura
+SHA_ARGS=(); for p in "${SHA_TOOLS[@]}"; do SHA_ARGS+=("${p}_SHA256_AMD64" "${p}_SHA256_ARM64"); done
 ALL_PINS=("${PIN_ARGS[@]}" "${SHA_ARGS[@]}")
 
 t_every_pin_arg_has_a_concrete_default() {
@@ -75,7 +76,7 @@ t_uv_and_mise_are_pinned() {
   # Docker no expande variables en "COPY --from=": uv va como etapa propia (FROM acepta ARG global)
   assert_has "uv"   "$body" 'FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv'
   assert_has "uv copy" "$body" 'COPY --from=uv /uv /uvx /usr/local/bin/'
-  assert_has "mise" "$body" 'MISE_VERSION=${MISE_VERSION}'
+  assert_has "mise" "$body" 'jdx/mise/releases/download/${v}/mise-${v}-linux-'
   if grep -q 'astral-sh/uv:latest' "$DOCKERFILE"; then nok "uv sigue en :latest"; else ok; fi
 }
 
@@ -145,15 +146,40 @@ t_herdr_and_gentle_ai_are_not_installed_with_live_scripts() {
   assert_has "binario de herdr" "$body" 'herdrdev/herdr/releases/download/v${HERDR_VERSION}/herdr-linux-'
   assert_has "checksum de herdr" "$body" 'HERDR_SHA256_AMD64'
   assert_has "archivo de gentle-ai" "$body" 'Gentleman-Programming/gentle-ai/releases/download/v${GENTLE_AI_VERSION}'
-  assert_has "checksums.txt de gentle-ai" "$body" 'checksums.txt'
-  [[ "$(grep -cE 'sha256sum -c' <<< "$body")" -ge 3 ]] && ok || nok "debe verificarse con sha256sum -c: node, herdr y gentle-ai (mínimo 3 usos)"
+  assert_has "checksum de gentle-ai" "$body" 'GENTLE_AI_SHA256_AMD64'
+  [[ "$(grep -cE 'sha256sum -c' <<< "$body")" -ge 5 ]] && ok || nok "debe verificarse con sha256sum -c: node, mise, herdr, gentle-ai y doppler (mínimo 5 usos)"
+}
+
+t_mise_is_not_installed_with_a_live_script() {   # antes: curl https://mise.run | sh, sin checksum
+  local body; body="$(<"$DOCKERFILE")"
+  if grep -qE 'mise\.run' <<< "$body"; then nok "mise no debe instalarse con el script de mise.run"; else ok; fi
+  if grep -qE '\|[[:space:]]*([A-Z_]+=[^ ]+[[:space:]]+)*(ba|z)?sh([[:space:]]|$)' <<< "$(grep -vE '^[[:space:]]*#' "$DOCKERFILE" | grep -vE 'antigravity|fetch-script')"; then
+    nok "ningún instalador descargado se ejecuta con | sh (salvo agy, que no se fija)"; else ok; fi
+}
+
+# Cada binario de release se verifica contra los SHA256 fijados de SU arquitectura, en el mismo RUN que lo baja
+run_of() {   # run_of <ARG>: cuerpo del primer RUN que usa ${ARG} (o ${ARG#...})
+  awk -v a="\${$1" '/^RUN / { inrun = 1; body = "" } inrun { body = body "\n" $0; if ($0 ~ /\\$/) next; inrun = 0; if (index(body, a)) { print body; exit } }' "$DOCKERFILE"
+}
+t_each_release_binary_is_checked_against_its_pinned_sha_per_arch() {
+  local p run
+  for p in "${SHA_TOOLS[@]}"; do
+    run="$(run_of "${p}_VERSION")"
+    [[ -n "$run" ]] || { nok "no hay RUN que use \${${p}_VERSION}"; continue; }
+    assert_has "$p: amd64 usa su sha" "$run" "amd64) "
+    assert_has "$p: sha amd64" "$run" "sha=\"\${${p}_SHA256_AMD64}\""
+    assert_has "$p: sha arm64" "$run" "sha=\"\${${p}_SHA256_ARM64}\""
+    assert_has "$p: arquitectura no soportada falla" "$run" 'arquitectura no soportada"; exit 1'
+    assert_has "$p: se verifica" "$run" '"${sha}  '
+    assert_has "$p: con sha256sum -c" "$run" '| sha256sum -c -'
+  done
 }
 
 t_doppler_is_installed_from_its_pinned_release_not_apt() {
   local body; body="$(<"$DOCKERFILE")"
   if grep -qE 'packages.doppler.com' <<< "$body"; then nok "Doppler no debe instalarse desde su repo apt (sin versión)"; else ok; fi
   assert_has "doppler por release" "$body" 'DopplerHQ/cli/releases/download/${DOPPLER_VERSION}'
-  assert_has "checksums de doppler" "$body" 'checksums.txt'
+  assert_has "checksum de doppler" "$body" 'DOPPLER_SHA256_AMD64'
 }
 
 t_agy_always_installs_the_latest() {   # decisión: agy no se fija (Google no lista versiones ni da URLs predecibles)
@@ -235,7 +261,8 @@ t_playwright_browsers_are_not_baked_into_the_image() {
 for t in t_every_pin_arg_has_a_concrete_default t_args_are_declared_right_before_their_first_run t_npm_packages_are_installed_with_explicit_versions \
          t_playwright_browsers_are_not_baked_into_the_image \
          t_uv_and_mise_are_pinned t_compose_forwards_every_pin t_compose_defaults_match_dockerfile t_every_build_arg_default_matches_dockerfile \
-         t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_mssql_repo_uses_the_key_that_signs_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
+         t_env_example_documents_every_pin t_tailscale_tag_is_not_stable t_dependabot_watches_docker_and_compose t_dependabot_ignores_debian_major_bumps t_base_image_and_apt_repos_are_debian_13 t_mssql_repo_uses_the_key_that_signs_debian_13 t_playwright_installs_only_the_browser_each_tool_uses t_herdr_and_gentle_ai_checksums_are_pinned t_herdr_and_gentle_ai_are_not_installed_with_live_scripts \
+         t_mise_is_not_installed_with_a_live_script t_each_release_binary_is_checked_against_its_pinned_sha_per_arch t_doppler_is_installed_from_its_pinned_release_not_apt t_agy_always_installs_the_latest t_image_label_lists_every_pinned_tool t_env_example_pins_are_commented_out t_ci_checks_that_dotenv_pins_reach_the_build; do
   run "$t"
 done
 
