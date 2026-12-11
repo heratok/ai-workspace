@@ -41,8 +41,10 @@ EOF
   seed CLAUDE_CODE_VERSION 2.1.296; seed PI_VERSION 0.73.1; seed OPENCODE_VERSION 1.19.0; seed PNPM_VERSION 12.18.0
   seed PLAYWRIGHT_VERSION 1.64.0; seed PLAYWRIGHT_CLI_VERSION 0.1.22; seed PLAYWRIGHT_MCP_VERSION 0.0.83
   seed UV_VERSION 0.13.0; seed MISE_VERSION v2026.10.8; seed TS_IMAGE_TAG v1.104.1
+  seed MISE_SHA256_AMD64 "$MISE_8_AMD"; seed MISE_SHA256_ARM64 "$MISE_8_ARM"
   seed HERDR_VERSION 0.9.4; seed HERDR_SHA256_AMD64 "$SHA_C"; seed HERDR_SHA256_ARM64 "$SHA_D"
-  seed GENTLE_AI_VERSION 4.1.1; seed DOPPLER_VERSION 3.77.0
+  seed GENTLE_AI_VERSION 4.1.1; seed GENTLE_AI_SHA256_AMD64 "$GENTLE_411_AMD"; seed GENTLE_AI_SHA256_ARM64 "$GENTLE_411_ARM"
+  seed DOPPLER_VERSION 3.77.0; seed DOPPLER_SHA256_AMD64 "$DOPPLER_77_AMD"; seed DOPPLER_SHA256_ARM64 "$DOPPLER_77_ARM"
   cp "$SB/repo/env.example" "$SB/repo/.env"
   pins_fixtures    # crea $FIX y $FIX/fetch.sh (latest: claude-code 2.1.310, playwright 1.65.0, mise v2026.10.9, doppler 3.78.0; el resto al día)
   unset XDG_DATA_HOME
@@ -88,6 +90,7 @@ t_tools_applies_the_chosen_numbers_to_dotenv_only() {
   printf '1,3\nn\n' | tools_cmd >/dev/null 2>&1; assert_eq "código de salida" "0" "$?"
   assert_eq "claude-code en .env" "2.1.310" "$(dotenv CLAUDE_CODE_VERSION)"
   assert_eq "mise en .env (con v)" "v2026.10.9" "$(dotenv MISE_VERSION)"
+  assert_eq "y sus checksums" "$MISE_9_AMD|$MISE_9_ARM" "$(dotenv MISE_SHA256_AMD64)|$(dotenv MISE_SHA256_ARM64)"
   assert_eq "playwright no elegido: no se escribe nada en el .env" "" "$(dotenv PLAYWRIGHT_VERSION)"
   assert_eq "archivos del repo intactos" "$before" "$(repo_sum)"
   assert_eq "no reconstruyó (respondí n)" "0" "$(rebuilds)"
@@ -321,7 +324,8 @@ run_migration() {   # como run_migrations: subproceso con las funciones de setup
 t_a_fresh_dotenv_copied_from_env_example_has_no_pins() {
   load_tools   # el .env de la prueba es una copia de env.example: no debe traer versiones activas
   local k
-  for k in CLAUDE_CODE_VERSION PI_VERSION MISE_VERSION HERDR_VERSION HERDR_SHA256_AMD64 GENTLE_AI_VERSION DOPPLER_VERSION TS_IMAGE_TAG; do
+  for k in CLAUDE_CODE_VERSION PI_VERSION MISE_VERSION MISE_SHA256_AMD64 HERDR_VERSION HERDR_SHA256_AMD64 GENTLE_AI_VERSION \
+           GENTLE_AI_SHA256_ARM64 DOPPLER_VERSION DOPPLER_SHA256_AMD64 TS_IMAGE_TAG; do
     assert_eq "$k no se copia al .env" "" "$(dotenv "$k")"
   done
   local out; out="$(printf '\n' | tools_cmd 2>&1)"
