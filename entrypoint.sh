@@ -51,12 +51,23 @@ runuser -u "$USERNAME" -- cp -an /etc/skel-ai/. "$HOME_DIR"/ || log "AVISO: no s
 # Cada nivel por separado: "install -d" deja los directorios padre como root.
 # chown no recursivo: también repara instalaciones previas con padres de root.
 # Un enlace simbólico en cualquier componente se omite (y con él sus subdirectorios).
+# Un archivo del usuario en una de esas rutas (~/.ssh como archivo) se avisa y se omite, con sus
+# subdirectorios: "install -d" fallaría y el contenedor entraría en bucle de reinicio (restart:
+# unless-stopped). Root nunca borra, renombra ni cambia los permisos de lo que puso el usuario.
+skipped=()
 for d in .ssh .local .local/bin .local/share .local/state .npm-global .npm-global/bin .cache .config; do
   symlink_in_home "$d" && continue
+  for s in "${skipped[@]}"; do [[ "$d" == "$s"/* ]] && continue 2; done
+  if [[ -e "$HOME_DIR/$d" && ! -d "$HOME_DIR/$d" ]]; then
+    log "AVISO: ~/$d no es una carpeta; se omite"
+    skipped+=("$d")
+    continue
+  fi
   install -d "$HOME_DIR/$d"
   chown -h "$USER_UID:$USER_GID" "$HOME_DIR/$d"
 done
-if ! symlink_in_home .ssh; then
+# Solo se ajustan los permisos de un ~/.ssh que sea carpeta (lo crea el bucle de arriba o ya existía)
+if ! symlink_in_home .ssh && [[ -d "$HOME_DIR/.ssh" ]]; then
   chmod 700 "$HOME_DIR/.ssh"
   if symlink_in_home .ssh/authorized_keys; then
     :
@@ -144,47 +155,31 @@ RUNTIME_ENV=/etc/ai-workspace/runtime.env
 chown root:"$USER_GID" "$RUNTIME_ENV"
 chmod 640 "$RUNTIME_ENV"
 
-# 6. Bases de datos locales con arranque automático (devdb enable ...), como usuario sin root
-if compgen -G "$HOME_DIR/.config/devdb/autostart.*" >/dev/null; then
-  log "Iniciando bases de datos locales (devdb autostart)"
-  runuser -u "$USERNAME" -- env HOME="$HOME_DIR" USER="$USERNAME" /usr/local/bin/devdb autostart || log "AVISO: devdb autostart falló"
-fi
-
-# 6b. Servidor de Herdr como "ai": los agentes y sus clientes (Ovis, apps) lo encuentran sin abrir una sesión SSH.
-#     "herdr" en SSH se conecta a este mismo servidor. HERDR_AUTOSTART=false en el .env lo desactiva.
+# 6. Parada ordenada y bases de datos locales con arranque automático
+#     La trampa de TERM/INT se instala ANTES de arrancar nada que haya que parar: un "docker stop" durante
+#     "devdb autostart" o los procesos del usuario (hasta 90 s) tiene que parar PostgreSQL/Redis igual.
+#     Los procesos en primer plano (runuser/timeout) retrasan la trampa hasta que terminan, así que sus
+#     límites tienen que caber en stop_grace_period: 30s. sshd tampoco va con exec: tini solo avisa a este
+#     proceso y PostgreSQL/Redis (devdb) morirían por SIGKILL.
+HERDR_PID=""
+SSHD_PID=""
+SHUTTING_DOWN=""
 run_as_ai() {
   runuser -u "$USERNAME" -- env HOME="$HOME_DIR" USER="$USERNAME" LOGNAME="$USERNAME" SHELL=/usr/bin/zsh \
     PATH="$HOME_DIR/.local/bin:$PATH" "$@"
 }
-HERDR_PID=""
-if [[ "${HERDR_AUTOSTART:-true}" != "false" ]] && command -v herdr >/dev/null; then
-  log "Iniciando el servidor de Herdr"
-  # En segundo plano: si no arranca, el contenedor sigue y el motivo queda en ~/.config/herdr/herdr-autostart.log
-  run_as_ai bash -c 'mkdir -p ~/.config/herdr && exec herdr server >>~/.config/herdr/herdr-autostart.log 2>&1' &
-  HERDR_PID=$!
-fi
-
-# 6c. Procesos propios del usuario (loops, workers, watchdogs): cada ejecutable de
-#     ~/.config/ai-workspace/autostart.d recibe "start" aquí y "stop" al apagar (ver config/autostart.sh).
-#     Todo corre como "ai" con un entorno limpio: root no lista ni sigue nada del home. Límite total
-#     de 90 s al arrancar y 15 s al apagar (stop_grace_period: 30s, y devdb y sshd todavía tienen que parar).
+# autostart start|stop LIMITE_TOTAL_EN_SEGUNDOS
 AUTOSTART=/etc/ai-workspace/autostart.sh
-autostart() {   # autostart start|stop LIMITE_TOTAL_EN_SEGUNDOS
+autostart() {
   [[ -r "$AUTOSTART" ]] || return 0
   timeout -k 5 "$2" runuser -u "$USERNAME" -- env -i HOME="$HOME_DIR" USER="$USERNAME" LOGNAME="$USERNAME" \
     PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 bash "$AUTOSTART" "$1" \
     || log "AVISO: autostart $1 terminó con errores (detalle en ~/.config/ai-workspace/autostart.log)"
 }
-autostart start 90
-
-# 7. Validar configuración y arrancar
-# sshd no va con exec: tini solo avisa a este proceso, y PostgreSQL/Redis (devdb) morirían por SIGKILL.
-# Al recibir TERM/INT se detienen limpio las bases de datos y luego sshd (stop_grace_period: 30s).
-/usr/sbin/sshd -t
-/usr/sbin/sshd -D -e &
-SSHD_PID=$!
-
+# Idempotente: la llaman la trampa y el camino normal (sshd murió solo). No sale: cada uno decide el código.
 shutdown() {
+  [[ -z "$SHUTTING_DOWN" ]] || return 0
+  SHUTTING_DOWN=1
   trap '' TERM INT
   # Primero los procesos del usuario: pueden depender de PostgreSQL/Redis (devdb), que se detienen después
   log "Deteniendo procesos de autostart.d..."
@@ -200,13 +195,46 @@ shutdown() {
     runuser -u "$USERNAME" -- env HOME="$HOME_DIR" USER="$USERNAME" /usr/local/bin/devdb stop "$db" \
       || log "AVISO: devdb stop $db falló"
   done
-  kill -TERM "$SSHD_PID" 2>/dev/null || true
-  wait "$SSHD_PID" || true
-  exit 0
+  # Con la señal recién llegada, sshd todavía no existe
+  if [[ -n "$SSHD_PID" ]]; then
+    kill -TERM "$SSHD_PID" 2>/dev/null || true
+    wait "$SSHD_PID" 2>/dev/null || true
+  fi
+  return 0
 }
-trap shutdown TERM INT
+on_signal() { shutdown; exit 0; }
+trap on_signal TERM INT
+
+# 6a. Bases de datos locales con arranque automático (devdb enable ...), como usuario sin root
+if compgen -G "$HOME_DIR/.config/devdb/autostart.*" >/dev/null; then
+  log "Iniciando bases de datos locales (devdb autostart)"
+  runuser -u "$USERNAME" -- env HOME="$HOME_DIR" USER="$USERNAME" /usr/local/bin/devdb autostart || log "AVISO: devdb autostart falló"
+fi
+
+# 6b. Servidor de Herdr como "ai": los agentes y sus clientes (Ovis, apps) lo encuentran sin abrir una sesión SSH.
+#     "herdr" en SSH se conecta a este mismo servidor. HERDR_AUTOSTART=false en el .env lo desactiva.
+if [[ "${HERDR_AUTOSTART:-true}" != "false" ]] && command -v herdr >/dev/null; then
+  log "Iniciando el servidor de Herdr"
+  # En segundo plano: si no arranca, el contenedor sigue y el motivo queda en ~/.config/herdr/herdr-autostart.log
+  run_as_ai bash -c 'mkdir -p ~/.config/herdr && exec herdr server >>~/.config/herdr/herdr-autostart.log 2>&1' &
+  HERDR_PID=$!
+fi
+
+# 6c. Procesos propios del usuario (loops, workers, watchdogs): cada ejecutable de
+#     ~/.config/ai-workspace/autostart.d recibe "start" aquí y "stop" al apagar (ver config/autostart.sh).
+#     Todo corre como "ai" con un entorno limpio: root no lista ni sigue nada del home. Límite total
+#     de 90 s al arrancar y 15 s al apagar (stop_grace_period: 30s, y devdb y sshd todavía tienen que parar).
+autostart start 90
+
+# 7. Validar configuración y arrancar
+/usr/sbin/sshd -t
+/usr/sbin/sshd -D -e &
+SSHD_PID=$!
 
 log "sshd listo"
 rc=0
 wait "$SSHD_PID" || rc=$?
+# sshd murió (o el apagado ya lo paró): los procesos de "ai" y las bases se paran igual. En un
+# "docker stop" la trampa sale antes con 0; si sshd murió solo, el contenedor sale con su código.
+shutdown
 exit "$rc"
