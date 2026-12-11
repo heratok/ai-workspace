@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Pruebas de la migración 001 (limpiar versiones previas): no debe borrar datos ni contenedores en uso.
+# Pruebas de las migraciones que tocan el .env y los contenedores del servidor.
 #
 #   bash tests/migrations.test.sh
 #
-# Sin Docker real: un "docker" falso guarda el estado en archivos (volúmenes, contenedores detenidos y en ejecución)
-# y registra cada llamada. Hallado al probar el upgrade en una copia con alias propio: la migración eliminaba el
-# volumen ai-workspace_ai_ssh_host_keys (que en una VPS real existe) y forzaba la baja de contenedores corriendo.
+# 001 (limpiar versiones previas): no debe borrar datos ni contenedores en uso. Sin Docker real: un "docker" falso
+# guarda el estado en archivos (volúmenes, contenedores detenidos y en ejecución) y registra cada llamada. Hallado al
+# probar el upgrade en una copia con alias propio: la migración eliminaba el volumen ai-workspace_ai_ssh_host_keys
+# (que en una VPS real existe) y forzaba la baja de contenedores corriendo.
+# 006 (versión + checksums juntos): un .env que fija MISE/GENTLE_AI/DOPPLER_VERSION sin sus _SHA256_AMD64/ARM64
+# rompía el siguiente "./setup.sh update" en "sha256sum -c" (versión nueva, SHA del repo).
 # =============================================================================
 set -u
 
@@ -53,7 +56,7 @@ case "${1:-}" in
 esac
 EOF
   chmod +x "$SB/bin/docker"
-  cp -r "$ROOT/setup.sh" "$ROOT/lib" "$ROOT/env.example" "$SB/repo/"
+  cp -r "$ROOT/setup.sh" "$ROOT/lib" "$ROOT/env.example" "$ROOT/Dockerfile" "$ROOT/docker-compose.yml" "$SB/repo/"
   cp "$SB/repo/env.example" "$SB/repo/.env"
   unset XDG_DATA_HOME
   export HOME="$SB/home" FAKE_DOCKER_DIR="$SB/fake" PATH="$SB/bin:$PATH"
@@ -64,6 +67,8 @@ run_001() {   # como run_migrations: subproceso con las funciones de setup.sh ca
 }
 calls() { cat "$SB/fake/calls.log"; }
 volumes() { tr '\n' ' ' < "$SB/fake/volumes" | sed 's/ $//'; }
+dotenv() { sed -n -E "s/^$1=(.*)/\1/p" "$SB/repo/.env" | tail -n1; }
+repo_arg() { sed -n -E "s/^ARG $1=\"?([^\" ]*)\"?.*/\1/p" "$SB/repo/Dockerfile" | head -n1; }   # valor por defecto del repo
 
 # ------------------------------------------------------------------- volúmenes
 t_001_never_removes_the_obsolete_ssh_keys_volume() {
@@ -134,6 +139,135 @@ for t in t_001_never_removes_the_obsolete_ssh_keys_volume t_001_does_not_flag_th
          t_001_still_warns_about_old_database_volumes_and_never_removes_them t_001_never_force_removes_a_running_container \
          t_001_removes_old_database_containers_only_when_stopped t_001_is_quiet_when_there_is_nothing_to_clean \
          t_001_still_removes_obsolete_env_variables t_001_is_idempotent; do
+  run "$t"
+done
+
+# ------------------------------------------------------------------- 006: la versión y sus dos checksums van juntos
+MIG6="$ROOT/migrations/006-versiones-fijadas-con-checksum.sh"
+SHA_A="$(printf 'a%.0s' {1..64})"   # checksums de mentira: la migración no descarga nada
+SHA_B="$(printf 'b%.0s' {1..64})"
+run_006() {   # como run_migrations: subproceso con las funciones de setup.sh cargadas
+  [[ -f "$MIG6" ]] || { echo "falta ${MIG6#"$ROOT/"}"; return 1; }
+  ( cd "$SB/repo" && bash -c 'set -Eeuo pipefail; source "$1"; source "$2"' _ "$SB/repo/setup.sh" "$MIG6" ) 2>&1 \
+    | sed -E 's/\x1b\[[0-9;]*m//g'
+  return "${PIPESTATUS[0]}"
+}
+
+t_006_drops_a_version_override_without_its_checksums() {
+  # El caso que rompía el servidor: "./setup.sh tools" guardaba solo la versión; el build usaba esa versión con el
+  # SHA del repo y "sha256sum -c" fallaba, así que el siguiente "./setup.sh update" no terminaba.
+  mk_sandbox
+  local host_before; host_before="$(dotenv TS_HOSTNAME)"
+  printf 'MISE_VERSION=v2099.1.1\n' >> "$SB/repo/.env"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "la versión suelta se quita (manda el repo)" "" "$(dotenv MISE_VERSION)"
+  assert_has "avisa de la versión que quita" "$out" "MISE_VERSION=v2099.1.1"
+  assert_has "explica que el build habría fallado" "$out" "sha256sum -c"
+  assert_has "dice cómo fijar otra versión bien" "$out" "./setup.sh tools"
+  assert_eq "el resto del .env intacto" "$host_before" "$(dotenv TS_HOSTNAME)"
+}
+
+t_006_drops_the_lone_version_override_of_each_tool() {
+  local spec key other
+  for spec in "MISE_VERSION v2099.1.1" "GENTLE_AI_VERSION 2099.1.1" "DOPPLER_VERSION 2099.1.1"; do
+    read -r key other <<< "$spec"
+    mk_sandbox
+    printf '%s=%s\n' "$key" "$other" >> "$SB/repo/.env"
+    local out; out="$(run_006)"; assert_eq "$key: código de salida" "0" "$?"
+    assert_eq "$key sin checksums: se quita" "" "$(dotenv "$key")"
+    assert_has "$key: avisa (dice cuál quita)" "$out" "$key=$other"
+  done
+}
+
+t_006_keeps_a_complete_group_and_its_two_checksums() {
+  mk_sandbox
+  printf 'MISE_VERSION=v2099.1.1\nMISE_SHA256_AMD64=%s\nMISE_SHA256_ARM64=%s\n' "$SHA_A" "$SHA_B" >> "$SB/repo/.env"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "grupo completo: se conserva entero" "v2099.1.1|$SHA_A|$SHA_B" \
+    "$(dotenv MISE_VERSION)|$(dotenv MISE_SHA256_AMD64)|$(dotenv MISE_SHA256_ARM64)"
+  assert_has "avisa de que lo conserva" "$out" "conserva MISE_VERSION=v2099.1.1"
+}
+
+t_006_removes_the_group_of_the_repository_as_a_unit() {   # igual que la 003 con Herdr
+  mk_sandbox
+  local rv; rv="$(repo_arg MISE_VERSION)"
+  printf 'MISE_VERSION=%s\nMISE_SHA256_AMD64=%s\nMISE_SHA256_ARM64=%s\n' "$rv" "$SHA_A" "$SHA_B" >> "$SB/repo/.env"
+  run_006 >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "versión del repo: se quita el grupo entero" "" \
+    "$(dotenv MISE_VERSION)$(dotenv MISE_SHA256_AMD64)$(dotenv MISE_SHA256_ARM64)"
+}
+
+t_006_drops_a_group_with_only_one_of_its_checksums() {
+  mk_sandbox
+  printf 'GENTLE_AI_VERSION=2099.1.1\nGENTLE_AI_SHA256_AMD64=%s\n' "$SHA_A" >> "$SB/repo/.env"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "grupo incompleto: se quita entero" "" "$(dotenv GENTLE_AI_VERSION)$(dotenv GENTLE_AI_SHA256_AMD64)"
+  assert_has "avisa" "$out" "GENTLE_AI_VERSION=2099.1.1"
+}
+
+t_006_drops_checksums_left_without_their_version() {
+  # Un checksum solo también rompe el build: verificaría la versión del repo contra otro SHA.
+  mk_sandbox
+  printf 'DOPPLER_SHA256_AMD64=%s\n' "$SHA_A" >> "$SB/repo/.env"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "checksum huérfano fuera" "" "$(dotenv DOPPLER_SHA256_AMD64)"
+  assert_has "avisa del checksum sin versión" "$out" "no hay DOPPLER_VERSION"
+}
+
+t_006_leaves_a_dotenv_without_overrides_untouched_and_is_idempotent() {
+  mk_sandbox
+  local before; before="$(cksum < "$SB/repo/.env")"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "sin grupos que tocar: no cambia nada" "$before" "$(cksum < "$SB/repo/.env")"
+  assert_lacks "y no dice nada" "$out" "==>"
+  printf 'MISE_VERSION=v2099.1.1\n' >> "$SB/repo/.env"
+  run_006 >/dev/null; local once; once="$(cksum < "$SB/repo/.env")"
+  run_006 >/dev/null; assert_eq "segunda ejecución sin cambios" "$once" "$(cksum < "$SB/repo/.env")"
+  rm -f "$SB/repo/.env"; run_006 >/dev/null; assert_eq "sin .env no falla" "0" "$?"
+}
+
+t_006_survives_a_dotenv_without_a_trailing_newline() {
+  mk_sandbox
+  printf 'MISE_VERSION=v2099.1.1' >> "$SB/repo/.env"     # última línea sin salto
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "la versión se quita" "" "$(dotenv MISE_VERSION)"
+  assert_eq "la última línea real sigue intacta" "DOPPLER_TOKEN=" "$(tail -n1 "$SB/repo/.env")"
+  assert_lacks "sin errores" "$out" "[error]"
+}
+
+run_003() {   # el orden real de una instalación nueva: la 003 antes de la 006
+  [[ -f "$ROOT/migrations/003-versiones-fijadas-fuera-del-env.sh" ]] || { echo "falta la migración 003"; return 1; }
+  ( cd "$SB/repo" && bash -c 'set -Eeuo pipefail; source "$1"; source "$2"' _ "$SB/repo/setup.sh" \
+      "$ROOT/migrations/003-versiones-fijadas-fuera-del-env.sh" ) 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g'
+  return "${PIPESTATUS[0]}"
+}
+
+t_006_after_003_leaves_no_version_without_its_checksums() {
+  # Servidor viejo que aún no había corrido la 003: la 003 conserva la versión distinta (es una elección) y la 006
+  # quita el grupo porque no puede saber sus checksums; el resultado tiene que poder construirse.
+  mk_sandbox
+  printf 'MISE_VERSION=v2099.1.1\n' >> "$SB/repo/.env"
+  run_003 >/dev/null; assert_eq "la 003 conserva la versión elegida" "v2099.1.1" "$(dotenv MISE_VERSION)"
+  run_006 >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "la 006 quita la versión sin checksums" "" "$(dotenv MISE_VERSION)"
+  assert_eq "y no queda ningún checksum suelto" "" "$(dotenv MISE_SHA256_AMD64)$(dotenv MISE_SHA256_ARM64)"
+}
+
+t_006_does_not_touch_the_herdr_group_of_003() {
+  mk_sandbox
+  printf 'HERDR_VERSION=2099.1.1\nHERDR_SHA256_AMD64=%s\nHERDR_SHA256_ARM64=%s\n' "$SHA_A" "$SHA_B" >> "$SB/repo/.env"
+  local out; out="$(run_006)"; assert_eq "código de salida" "0" "$?"
+  assert_eq "los checksums de Herdr siguen (los lleva la 003)" "2099.1.1|$SHA_A|$SHA_B" \
+    "$(dotenv HERDR_VERSION)|$(dotenv HERDR_SHA256_AMD64)|$(dotenv HERDR_SHA256_ARM64)"
+  assert_lacks "006 no habla de Herdr" "$out" "HERDR"
+}
+
+for t in t_006_drops_a_version_override_without_its_checksums t_006_drops_the_lone_version_override_of_each_tool \
+         t_006_keeps_a_complete_group_and_its_two_checksums t_006_removes_the_group_of_the_repository_as_a_unit \
+         t_006_drops_a_group_with_only_one_of_its_checksums t_006_drops_checksums_left_without_their_version \
+         t_006_leaves_a_dotenv_without_overrides_untouched_and_is_idempotent \
+         t_006_survives_a_dotenv_without_a_trailing_newline t_006_after_003_leaves_no_version_without_its_checksums \
+         t_006_does_not_touch_the_herdr_group_of_003; do
   run "$t"
 done
 
