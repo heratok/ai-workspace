@@ -10,9 +10,14 @@
 # Las capas van de la que menos cambia a la que más.
 ARG UV_VERSION=0.13.0
 # Docker no expande variables en "COPY --from=": uv va como etapa propia
+# uv va con etiqueta y sin digest a propósito: en "etiqueta@sha256:<digest>" manda el digest, así que un UV_VERSION
+# fijado en el .env de un servidor (./setup.sh tools) seguiría construyendo con el uv del repo, en silencio. La etiqueta
+# la mueven update-pins.sh y ./setup.sh tools, y el CI comprueba que llega al build.
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
-FROM debian:13-slim
+# Base fijada por digest (índice multi-arquitectura de Docker Hub): la etiqueta queda a la vista y Dependabot mantiene el
+# digest (ecosistema "docker", ver .github/dependabot.yml); un salto de major de Debian se migra a propósito.
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # Etiqueta para que "setup.sh clean" borre solo imágenes viejas de este proyecto
 LABEL org.ai-workspace.image="true"
 
@@ -43,14 +48,39 @@ ARG PG_MAJOR=17
 ARG INSTALL_PG_SERVER=false
 ARG PG_EXTENSIONS="pgvector"
 ARG INSTALL_MSSQL_TOOLS=false
+# Cada clave se descarga a un archivo y su huella (SHA-1, 40 hex) se compara con la fijada aquí: si no coincide, el build
+# falla con las dos huellas en el mensaje. Las huellas son constantes, no ARG: rotan cada muchos años, no son una versión que
+# suba update-pins y, como ARG, un servidor podría sobrescribirlas desde su .env (justo el valor que protege el build).
+# Rotación real: si el proveedor publica otra clave, el build falla y se actualiza la huella aquí, en un PR.
+#   GitHub CLI  2C6106201985B60E6C7AC87323F3D4EA75716059 (la anterior, aún en el keyring) y
+#               7F38BBB59D064DBCB3D84D725612B36462313325 (la que firma hoy el repo)
+#   PGDG        B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+#   Microsoft   AA86F75E427A19DD33346403EE4D7792F748182B (la que firma debian/13; ver t_mssql_repo_uses_the_key_that_signs_debian_13)
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     arch="$(dpkg --print-architecture)" \
  && install -d -m 0755 /etc/apt/keyrings \
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg \
+ && check_key() { \
+      local got want; \
+      got="$(gpg --show-keys --with-colons "$1" 2>/dev/null \
+            | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }' | sort)"; \
+      want="$(tr ' ' '\n' <<< "$2" | sort)"; \
+      [[ "$got" == "$want" ]] || { \
+        echo "ERROR: la clave de $3 no es la huella fijada (¿rotó o la cambió un tercero?)." >&2; \
+        echo "  esperada: $want" >&2; \
+        echo "  descargada: $got" >&2; \
+        echo "  Si la rotación es legítima, fija la huella nueva en el Dockerfile y abre un PR." >&2; \
+        exit 1; \
+      }; \
+    } \
+ && curl -fsSL --retry 3 https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /tmp/githubcli.gpg \
+ && check_key /tmp/githubcli.gpg "2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325" "GitHub CLI" \
+ && install -m 0644 /tmp/githubcli.gpg /etc/apt/keyrings/githubcli.gpg \
  && echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list \
- && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/keyrings/pgdg.gpg \
+ && curl -fsSL --retry 3 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
+ && check_key /tmp/pgdg.asc "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" "PGDG" \
+ && gpg --dearmor -o /etc/apt/keyrings/pgdg.gpg /tmp/pgdg.asc \
  && echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
       > /etc/apt/sources.list.d/pgdg.list \
  && pkgs=(gh "postgresql-client-${PG_MAJOR}" libpq-dev) \
@@ -61,7 +91,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
    && for ext in ${PG_EXTENSIONS}; do pkgs+=("postgresql-${PG_MAJOR}-${ext}"); done; \
     fi \
  && if [[ "${INSTALL_MSSQL_TOOLS}" == "true" ]]; then \
-      curl -fsSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg \
+      curl -fsSL --retry 3 https://packages.microsoft.com/keys/microsoft-2025.asc -o /tmp/microsoft-2025.asc \
+   && check_key /tmp/microsoft-2025.asc "AA86F75E427A19DD33346403EE4D7792F748182B" "Microsoft" \
+   && gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg /tmp/microsoft-2025.asc \
    && echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/debian/13/prod trixie main" \
         > /etc/apt/sources.list.d/microsoft.list \
    && pkgs+=(mssql-tools18 unixodbc-dev); \
@@ -69,7 +101,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
  && apt-get update \
  && ACCEPT_EULA=Y apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold "${pkgs[@]}" \
  && if [[ -d /opt/mssql-tools18/bin ]]; then ln -sf /opt/mssql-tools18/bin/* /usr/local/bin/; fi \
- && gh --version | head -n1 && psql --version
+ && gh --version | head -n1 && psql --version \
+ && rm -f /tmp/githubcli.gpg /tmp/pgdg.asc /tmp/microsoft-2025.asc
 
 # Locale UTF-8 (mosh y CLIs)
 RUN sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen && locale-gen

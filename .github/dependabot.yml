@@ -1,4 +1,7 @@
 # Mantiene al día las acciones fijadas por SHA, la imagen base y las imágenes de compose.
+# La imagen base va con etiqueta y digest ("debian:13-slim@sha256:..."): los ecosistemas docker (Dockerfile) y
+# docker-compose ("imagen:etiqueta@sha256:...") actualizan el digest cuando el mantenedor lo mueve bajo la misma
+# etiqueta. El ignore de abajo solo frena los saltos de etiqueta de major de Debian, no las actualizaciones de digest.
 version: 2
 updates:
   - package-ecosystem: github-actions
