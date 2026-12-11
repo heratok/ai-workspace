@@ -138,7 +138,32 @@ t_down_still_behaves_as_before() {
   assert_has "down conserva su mensaje" "$out" "Contenedores detenidos"
 }
 
+t_unwritable_logs_dir_gets_a_clear_message() {   # p. ej. logs/ quedó de root tras un "sudo ./setup.sh ..."
+  if (( $(id -u) == 0 )); then echo "    (omitida: como root todo es escribible)"; return 0; fi
+  mk_sandbox
+  # sin root no se puede crear un archivo de root: un .lock de solo lectura produce el mismo "Permission denied"
+  mkdir -p "$SB/repo/logs"; : > "$LOCK"; chmod 400 "$LOCK"
+  local out rc
+  out="$(bash "$SB/repo/setup.sh" down 2>&1)"; rc=$?
+  assert_eq "falla" "1" "$rc"
+  assert_has "explica qué carpeta" "$out" "No puedo escribir en $SB/repo/logs"
+  assert_has "sugiere cómo arreglarlo" "$out" "sudo chown -R"
+  assert_lacks "sin el aviso genérico" "$out" "falló en la línea"
+  assert_lacks "no cambió nada" "$(cat "$SB/fake/calls.log")" "compose down"
+}
+
+t_lock_message_names_the_alias_being_installed() {
+  mk_sandbox; hold_lock
+  local out rc
+  out="$(bash "$SB/repo/setup.sh" install --alias foo </dev/null 2>&1)"; rc=$?
+  release_lock
+  assert_eq "falla" "1" "$rc"
+  assert_has "nombra la instancia nueva" "$out" "en la instancia ai-workspace-foo;"
+}
+
 run_flock t_mutating_command_fails_while_lock_is_held
+run_flock t_unwritable_logs_dir_gets_a_clear_message
+run_flock t_lock_message_names_the_alias_being_installed
 run_flock t_message_suggests_progress_when_a_background_process_runs
 run_flock t_read_only_command_works_while_lock_is_held
 run_flock t_lock_is_released_when_the_command_ends

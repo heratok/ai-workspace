@@ -12,7 +12,8 @@ bg_running() { [[ -s "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null;
 # el proceso en segundo plano y los "exec setup.sh update": el bloqueo dura hasta que terminen.
 # AIWS_LOCK_HELD=<carpeta> evita que esos hijos intenten bloquear contra su propio padre.
 LOCK_FILE="$LOG_DIR/.lock"
-op_lock() {
+op_lock() {   # op_lock [NOMBRE]: NOMBRE es la instancia que se nombra si está ocupado (por defecto $AIWS_NAME)
+  local name="${1:-$AIWS_NAME}"
   [[ "${AIWS_LOCK_HELD:-}" == "$SCRIPT_DIR" ]] && return 0
   export AIWS_LOCK_HELD="$SCRIPT_DIR"
   local fl="${AIWS_FLOCK:-flock}"   # AIWS_FLOCK: solo para pruebas
@@ -20,11 +21,14 @@ op_lock() {
     warn "No encontré flock: sigo sin bloqueo (no lances dos comandos a la vez sobre $AIWS_NAME)."
     return 0
   fi
-  install -d -m 700 "$LOG_DIR"
+  install -d -m 700 "$LOG_DIR" 2>/dev/null || true
+  if [[ ! -d "$LOG_DIR" || ! -w "$LOG_DIR" ]] || [[ -e "$LOCK_FILE" && ! -w "$LOCK_FILE" ]]; then
+    die "No puedo escribir en $LOG_DIR (¿quedó de root por un sudo anterior?). Arréglalo con: sudo chown -R $(id -un) \"$LOG_DIR\""
+  fi
   exec 9>>"$LOCK_FILE"
   if ! "$fl" -n 9; then
     local hint=""; bg_running && hint=" Hay un proceso en segundo plano: míralo con ./setup.sh progress"
-    die "Hay otra operación en curso en la instancia $AIWS_NAME; no se cambió nada. Espera a que termine.$hint"
+    die "Hay otra operación en curso en la instancia $name; no se cambió nada. Espera a que termine.$hint"
   fi
 }
 
