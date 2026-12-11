@@ -1,6 +1,11 @@
 ---
-interface Props { title: string }
-const { title } = Astro.props;
+interface Props { title: string; description?: string }
+const {
+  title,
+  description = 'Entorno de desarrollo en Docker al que solo se llega por Tailscale: sin puertos abiertos, usuario sin root y datos en volúmenes persistentes.',
+} = Astro.props;
+// astro.config.mjs no define `site`: sin dominio configurado no inventamos canonical ni og:url.
+const url = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
 const secciones = [['#diagrama', 'Diagrama'], ['#ciclo', 'Ciclo de vida'], ['#instancias', 'Instancias'], ['#imagen', 'Imagen'], ['#seguridad', 'Seguridad'], ['#operacion', 'Operación']];
 ---
 <!doctype html>
@@ -9,7 +14,15 @@ const secciones = [['#diagrama', 'Diagrama'], ['#ciclo', 'Ciclo de vida'], ['#in
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
+    <meta name="description" content={description} />
+    {url && <link rel="canonical" href={url} />}
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    {url && <meta property="og:url" content={url} />}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <!-- Tema y clase js antes de pintar para evitar parpadeo -->
     <script is:inline>
