@@ -171,3 +171,12 @@ key or checksum is checked against a value pinned in this repo.
   (3) Microsoft fingerprint and arm64 not built in this run (covered by L4/L8 scratch builds); (4) a key planted in the
   legacy file before the upgrade is imported once (known, L7). Chained PR branches: feat/ssh-root-keys ->
   feat/checksum-pins -> feat/apt-keys-image-digests (tip tree == feature branch; PR1 and PR1+2 tips run-all 24/24).
+- L12 Native review of PR 1 (lineage review-8c8051a49e7b679a, tier high): correction_required on R4-001 (CRITICAL,
+  restoring a pre-store backup after the store exists left no authorized key). Fixed in 9c5088d: `restore` imports the
+  valid legacy keys through `add_key` when the archive lacks the store and warns to run `./setup.sh add-key` when none
+  are found; the boot guard is unchanged. Targeted validator approved; authority burned. Advisory R1-001 (re-import
+  when the operator deletes the store volume) left as follow-up. PR 2/3 rebased on the fix (restore.test.sh conflict:
+  both sides kept); run-all 24/24 on PR2 and PR3 tips, shellcheck clean. RDD then turned off for this clone by the
+  user, so PR 2/3 rely on the independent verify (L11).
+- [ ] Follow-up R1-001: mark the legacy import as done outside `ai`'s reach (or neutralize the legacy file) so deleting
+  the store volume cannot re-import an agent-planted key.
