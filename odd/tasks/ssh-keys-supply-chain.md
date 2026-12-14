@@ -161,3 +161,22 @@ key or checksum is checked against a value pinned in this repo.
   `tests/run-all.sh` in aiws-test:local (debian:13): 24/24 suites. ShellCheck v0.11.0
   `-x --source-path=SCRIPTDIR -S warning` on `lib/*.sh` and on `tests/pins.test.sh tests/restore.test.sh tests/modules.test.sh`:
   0 warnings. `tests/modules.test.sh` needed no change (no baseline function added or removed). Commit: pending (parent).
+- L11 Independent verify T4 (gentle-ai-verify, 2026-12-11, at 0151426): no blockers. S1, S3, S4, S5 met; S2, S6 met with
+  advisories. Fresh `docker build` rc=0 (debian FROM by digest, apt check_key gh+PGDG, mise/Herdr/Gentle AI/Doppler
+  `sha256sum -c` OK); `entrypoint.test.sh` on the fresh image 79 ok/0; run-all 24/24; shellcheck + hadolint as CI clean.
+  Adversarial S1: `ai` cannot grant itself access (legacy file, store write/replace/symlink/chmod, /etc/ssh, sshd drop-in,
+  symlinked home ssh dir + restart); store key works and survives recreation; legacy key imported once; old-format
+  backup restore leaves the store byte-identical. Advisories: (1) Dependabot may skip the interpolated mssql `image:`
+  (digest could freeze silently): confirm on the first weekly run; (2) mise prints a harmless self-update notice;
+  (3) Microsoft fingerprint and arm64 not built in this run (covered by L4/L8 scratch builds); (4) a key planted in the
+  legacy file before the upgrade is imported once (known, L7). Chained PR branches: feat/ssh-root-keys ->
+  feat/checksum-pins -> feat/apt-keys-image-digests (tip tree == feature branch; PR1 and PR1+2 tips run-all 24/24).
+- L12 Native review of PR 1 (lineage review-8c8051a49e7b679a, tier high): correction_required on R4-001 (CRITICAL,
+  restoring a pre-store backup after the store exists left no authorized key). Fixed in 9c5088d: `restore` imports the
+  valid legacy keys through `add_key` when the archive lacks the store and warns to run `./setup.sh add-key` when none
+  are found; the boot guard is unchanged. Targeted validator approved; authority burned. Advisory R1-001 (re-import
+  when the operator deletes the store volume) left as follow-up. PR 2/3 rebased on the fix (restore.test.sh conflict:
+  both sides kept); run-all 24/24 on PR2 and PR3 tips, shellcheck clean. RDD then turned off for this clone by the
+  user, so PR 2/3 rely on the independent verify (L11).
+- [ ] Follow-up R1-001: mark the legacy import as done outside `ai`'s reach (or neutralize the legacy file) so deleting
+  the store volume cannot re-import an agent-planted key.

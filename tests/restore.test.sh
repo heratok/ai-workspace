@@ -33,7 +33,8 @@ mk_sandbox() {
 #!/usr/bin/env bash
 F="${FAKE_DOCKER_DIR:?}"
 case "${1:-}" in
-  volume|image) exit 0 ;;
+  volume)      exit 0 ;;
+  image)       [[ -e "$F/no_image" ]] && exit 1; exit 0 ;;   # no_image: la imagen del workspace no existe
   inspect)      cat "$F/running"; exit 0 ;;
   run)          echo "run $*" >> "$F/calls.log"
                 args=("$@"); host="" name=""
@@ -73,7 +74,7 @@ case "${1:-}" in
 esac
 EOF
   chmod +x "$SB/bin/docker"
-  cp -r "$ROOT/setup.sh" "$ROOT/lib" "$ROOT/env.example" "$SB/repo/"
+  cp -r "$ROOT/setup.sh" "$ROOT/lib" "$ROOT/env.example" "$ROOT/Dockerfile" "$SB/repo/"   # Dockerfile: helper_image deriva el FROM
   unset XDG_DATA_HOME
   export HOME="$SB/home" FAKE_DOCKER_DIR="$SB/fake" PATH="$SB/bin:$PATH"
 }
@@ -374,6 +375,47 @@ t_restore_of_an_old_archive_skips_a_symlinked_legacy_file() {
   assert_has "avisa que no es un archivo regular" "$out" "no es un archivo regular"
 }
 
+t_helper_image_prefers_the_workspace_image() {   # comportamiento previo: si la imagen existe, se usa ella
+  load_setup
+  ( backup ) >/dev/null 2>&1
+  local run; run="$(calls | grep -E '^run .*czf' | head -n1)"
+  assert_has "usa la imagen del workspace" "$run" " $IMAGE "
+}
+
+# T3b: sin la imagen del workspace, el helper de backup/restore es la MISMA referencia fijada por digest que el FROM
+# del Dockerfile, derivada de él (`helper_image`; tests/pins.test.sh comprueba que coincide y que sigue al Dockerfile):
+# nunca un debian:13-slim que flota.
+image_of() { local w; for w in $1; do [[ "$w" == debian:13* ]] && { echo "$w"; return 0; }; done; }
+
+t_helper_image_is_the_pinned_base_image_when_the_workspace_image_is_missing() {
+  load_setup
+  local img; img="$(helper_image)"
+  assert_match "el helper está fijado por digest" "$img" '^debian:13-slim@sha256:[0-9a-f]{64}$'
+  : > "$SB/fake/no_image"
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( backup ) >/dev/null 2>&1
+  ( restore --yes ) >/dev/null 2>&1
+  local czf xzf; czf="$(calls | grep -E '^run .*czf' | head -n1)"; xzf="$(calls | grep -E '^run .*xzf' | head -n1)"
+  assert_eq "el respaldo usa el helper" "$img" "$(image_of "$czf")"
+  assert_eq "la restauración usa el helper" "$img" "$(image_of "$xzf")"
+  assert_lacks "ninguna de las dos usa una etiqueta sin digest" "$czf $xzf" "debian:13-slim "
+}
+
+# T3b: si el Dockerfile no está (copia incompleta) no hay referencia fijada: backup falla con un error claro en vez de
+# bajar una etiqueta flotante, y no deja archivo a medias.
+t_backup_fails_without_a_dockerfile_instead_of_using_a_floating_tag() {
+  load_setup
+  : > "$SB/fake/no_image"
+  mv "$SB/repo/Dockerfile" "$SB/repo/Dockerfile.off"
+  local out rc; out="$( backup 2>&1 )"; rc=$?
+  (( rc != 0 )) && ok || nok "backup debía fallar sin Dockerfile"
+  assert_has "explica qué falta" "$out" "Dockerfile"
+  assert_eq "ningún respaldo" "" "$(latest_backup)"
+  assert_eq "ningún .partial" "" "$(cd "$BK" && ls -- *.partial 2>/dev/null)"
+  assert_eq "no ejecutó ningún contenedor" "" "$(calls | grep -E 'czf|xzf' || true)"
+  assert_lacks "no cayó a una etiqueta flotante" "$out" "debian:13-slim"
+}
+
 t_restore_takes_a_safety_backup_first() {
   load_setup
   mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
@@ -559,7 +601,10 @@ for t in t_latest_backup_picks_newest_by_timestamp t_latest_backup_ignores_other
          t_restore_puts_the_safety_backup_back_when_extraction_fails t_restore_restarts_the_workspace_when_the_safety_backup_fails \
          t_restore_restarts_exactly_once_when_the_safety_backup_fails t_restore_does_not_start_a_workspace_that_was_not_running \
          t_a_later_die_after_a_successful_restore_does_not_restart t_backup_does_not_wait_when_the_second_is_free \
-         t_backup_restores_the_callers_int_and_term_traps t_keep_newest_survives_a_directory_without_matching_files t_keep_newest_still_deletes_the_oldest_files; do
+         t_backup_restores_the_callers_int_and_term_traps t_keep_newest_survives_a_directory_without_matching_files \
+         t_keep_newest_still_deletes_the_oldest_files t_helper_image_prefers_the_workspace_image \
+         t_helper_image_is_the_pinned_base_image_when_the_workspace_image_is_missing \
+         t_backup_fails_without_a_dockerfile_instead_of_using_a_floating_tag; do
   run "$t"
 done
 

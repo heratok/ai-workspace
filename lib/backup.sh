@@ -22,7 +22,9 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   while [[ -e "$dest/$file" || -e "$dest/$file.partial" ]]; do
     sleep 1; file="$AIWS_NAME-$(date +%Y%m%d-%H%M%S).tar.gz"
   done
-  img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)"
+  # Imagen de un solo uso para el tar: la del workspace si existe; si no, la misma referencia fijada del Dockerfile
+  # (helper_image; nunca una etiqueta flotante).
+  img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || helper_image)" || exit 1
   # Si PostgreSQL local está corriendo, se detiene para un respaldo consistente
   docker exec -u "$WS_USER" "$CONTAINER" devdb stop all >/dev/null 2>&1 || true
   info "Respaldando home, proyectos y claves SSH autorizadas -> backups/$file"
@@ -173,8 +175,9 @@ restore_restart_workspace() {   # DIE_HOOK de restore: el workspace estaba corri
 extract_backup() {   # extract_backup ARCHIVO VOL...: vacía esos volúmenes y extrae ARCHIVO (ruta absoluta) en ellos
   local file="$1" v; shift
   local -a mounts=(); for v in "$@"; do mounts+=(-v "$v:/v/$v"); done
+  local img; img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || helper_image)" || exit 1
   docker run --rm "${mounts[@]}" -v "$(dirname "$file"):/b:ro" --entrypoint sh \
-    "$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)" \
+    "$img" \
     -c 'f="$1"; shift; for v in "$@"; do find "/v/$v" -mindepth 1 -delete; done; tar xzf "/b/$f" -C /v' \
     _ "$(basename "$file")" "$@"
 }
