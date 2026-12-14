@@ -15,6 +15,9 @@ trap 'rm -rf "$TMP"' EXIT
 # shellcheck source=tests/helpers/asserts.sh
 source "$ROOT/tests/helpers/asserts.sh"
 
+KEY_A="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA a@pc"
+KEY_B="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB b@pc"
+
 # ------------------------------------------------------------------- sandbox
 # Repo copiado (SCRIPT_DIR propio), HOME falso y docker simulado que:
 #  - dice que todos los volúmenes/imágenes existen y si el contenedor corre ($F/running)
@@ -51,7 +54,21 @@ case "${1:-}" in
                 exit 0 ;;
   compose)      [[ "$2" == version ]] && exit 0
                 echo "compose $*" >> "$F/calls.log"; exit 0 ;;
-  exec)         echo "exec $*" >> "$F/calls.log"; exit 0 ;;
+  exec)         echo "exec $*" >> "$F/calls.log"; shift
+                while [[ "${1:-}" == -* ]]; do [[ "${1:-}" == -u ]] && shift; shift; done
+                shift                                   # contenedor
+                if [[ "${1:-}" == ssh-keygen ]]; then   # add-key: valida las claves de stdin (ROTA = inválida)
+                  in="$(cat)"; grep -q ROTA <<<"$in" && exit 1
+                  while IFS= read -r k; do [[ -n "$k" ]] && echo "256 SHA256:fake ${k##* } (ED25519)"; done <<<"$in"; exit 0
+                fi
+                if [[ "${1:-}" == test && "${2:-}" == -s ]]; then [[ -s "${3//\/etc\/ssh\//$F/etc/ssh/}" ]]; exit $?; fi
+                if [[ "${1:-}" == bash && "${2:-}" == -c ]]; then   # add-key escribe el almacén: /etc/ssh -> $F/etc/ssh
+                  printf '%s' "$3" > "$F/script"
+                  s="${3//\/etc\/ssh\//$F/etc/ssh/}"
+                  s="${s//install -d -o root -g root -m 755/mkdir -p}"; s="${s//chown root:root/: }"; s="${s//chmod 644/: }"
+                  bash -c "$s"; exit $?
+                fi
+                exit 0 ;;
   *)            exit 0 ;;
 esac
 EOF
@@ -68,6 +85,7 @@ load_setup() {
   set +eEu; trap - ERR
   confirm() { return 0; }          # por defecto "sí" a todo
   BK="$SB/repo/backups"
+  STORE="$SB/fake/etc/ssh/authorized_keys/$WS_USER"   # almacén de root que escribe add-key en el docker simulado
 }
 
 # mk_archive <ruta> [dir-extra-en-la-raíz]: tar.gz con la misma forma que escribe "backup" (-C /v .)
@@ -78,6 +96,15 @@ mk_archive() {
   tar czf - -C "$t" . > "$out"      # por stdout: una ruta con ":" no se toma por un host remoto
 }
 calls() { cat "$SB/fake/calls.log"; }
+
+# mk_archive_legacy <ruta> <claves|-> [dir-extra]: respaldo (viejo, sin almacén) cuyo home trae .ssh/authorized_keys
+mk_archive_legacy() {
+  local out="$1" keys="$2" extra="${3:-}" t; t="$(mktemp -d "$TMP/tree.XXXXXX")"
+  mkdir -p "$t/ai_home/.ssh" "$t/ai_workspace"; echo proyecto > "$t/ai_workspace/b.txt"
+  [[ "$keys" == - ]] || printf '%s\n' "$keys" > "$t/ai_home/.ssh/authorized_keys"
+  if [[ -n "$extra" ]]; then mkdir -p "$t/$extra"; echo x > "$t/$extra/x.txt"; fi
+  tar czf - -C "$t" . > "$out"
+}
 
 # ================================================================ selección
 t_latest_backup_picks_newest_by_timestamp() {
@@ -274,6 +301,79 @@ t_restore_replaces_volumes_from_the_archive() {
   assert_lacks "no toca volúmenes de Tailscale" "$run" "ts_state"
 }
 
+t_backup_includes_the_ssh_key_store() {   # S1: las claves autorizadas (almacén de root) viajan en el respaldo
+  load_setup
+  ( backup ) >/dev/null 2>&1
+  local run; run="$(calls | grep -E '^run .*czf' || true)"
+  assert_has "monta el almacén de claves" "$run" "-v ai_ssh_authorized_keys:/v/ai_ssh_authorized_keys:ro"
+  assert_has "y el home" "$run" "-v ai_home:/v/ai_home:ro"
+}
+
+t_restore_brings_back_the_ssh_key_store() {   # S1: un respaldo nuevo trae el almacén y se restaura
+  load_setup
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz" ai_ssh_authorized_keys
+  assert_ok "respaldo con el almacén es válido" validate_backup "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( restore --yes ) >/dev/null 2>&1
+  assert_has "restaura el almacén" "$(calls | grep -E '^run .*xzf' || true)" "-v ai_ssh_authorized_keys:/v/ai_ssh_authorized_keys "
+}
+
+t_restore_of_an_old_archive_keeps_the_ssh_key_store() {   # S1: un respaldo viejo (sin almacén) no vacía las claves
+  load_setup
+  mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
+  ( restore --yes ) >/dev/null 2>&1
+  local rc=$? run; run="$(calls | grep -E '^run .*xzf' || true)"
+  assert_eq "termina bien" 0 "$rc"
+  assert_has "restaura el home" "$run" "-v ai_home:/v/ai_home"
+  assert_lacks "no monta (ni vacía) el almacén" "$run" "ssh_authorized_keys"
+}
+
+t_restore_of_a_new_archive_does_not_import_from_the_home() {   # el archivo ya trae el almacén
+  load_setup
+  mk_archive_legacy "$BK/ai-workspace-20260101-100000.tar.gz" "$KEY_A" ai_ssh_authorized_keys
+  local out; out="$( restore --yes 2>&1 )"
+  assert_eq "no lo toca" "" "$(cat "$STORE" 2>/dev/null)"
+  assert_lacks "no importa nada" "$(calls)" "bash -c"
+  assert_lacks "no habla de importar" "$out" "Importadas"
+}
+
+t_restore_of_an_old_archive_imports_the_legacy_home_key() {   # R4-001: sin esto el admin queda fuera
+  load_setup
+  mk_archive_legacy "$BK/ai-workspace-20260101-100000.tar.gz" "$KEY_A"
+  local out rc; out="$( restore --yes 2>&1 )"; rc=$?
+  assert_eq "termina bien" 0 "$rc"
+  assert_eq "el almacén recibe la clave" "$KEY_A" "$(cat "$STORE" 2>/dev/null)"
+  assert_has "dice cuántas importó" "$out" "Importadas 1 clave(s)"
+  assert_has "archivo de root" "$(cat "$SB/fake/script" 2>/dev/null)" "chown root:root"
+}
+
+t_restore_of_an_old_archive_merges_with_the_store_without_duplicates() {
+  load_setup
+  mkdir -p "$(dirname "$STORE")"; printf '%s\n' "$KEY_B" > "$STORE"
+  mk_archive_legacy "$BK/ai-workspace-20260101-100000.tar.gz" "$KEY_A
+$KEY_B"
+  ( restore --yes ) >/dev/null 2>&1
+  assert_eq "las dos claves, sin repetir" "$KEY_B"$'\n'"$KEY_A" "$(cat "$STORE")"
+}
+
+t_restore_of_an_old_archive_without_a_valid_key_warns_about_add_key() {
+  load_setup
+  mk_archive_legacy "$BK/ai-workspace-20260101-100000.tar.gz" "# solo un comentario"
+  local out rc; out="$( restore --yes 2>&1 )"; rc=$?
+  assert_eq "termina bien (aviso, no error)" 0 "$rc"
+  assert_has "avisa cómo entrar" "$out" "./setup.sh add-key"
+  assert_has "es un aviso" "$out" "[aviso]"
+}
+
+t_restore_of_an_old_archive_skips_a_symlinked_legacy_file() {
+  load_setup
+  local t; t="$(mktemp -d "$TMP/tree.XXXXXX")"
+  mkdir -p "$t/ai_home/.ssh" "$t/ai_workspace"; ln -s /etc/shadow "$t/ai_home/.ssh/authorized_keys"
+  tar czf - -C "$t" . > "$BK/ai-workspace-20260101-100000.tar.gz"
+  local out; out="$( restore --yes 2>&1 )"
+  assert_eq "no toca el almacén" "" "$(cat "$STORE" 2>/dev/null)"
+  assert_has "avisa que no es un archivo regular" "$out" "no es un archivo regular"
+}
+
 t_restore_takes_a_safety_backup_first() {
   load_setup
   mk_archive "$BK/ai-workspace-20260101-100000.tar.gz"
@@ -446,7 +546,12 @@ for t in t_latest_backup_picks_newest_by_timestamp t_latest_backup_ignores_other
          t_backup_is_atomic_on_success t_backup_failure_leaves_no_valid_archive_and_restarts_devdb \
          t_backup_interrupted_leaves_no_partial_and_restarts_devdb t_backup_never_overwrites_a_backup_from_the_same_second \
          t_backup_still_rotates_to_backup_keep t_backup_rotation_never_touches_another_instance t_backup_rotates_checksums_with_their_archives \
-         t_restore_replaces_volumes_from_the_archive t_restore_takes_a_safety_backup_first \
+         t_restore_replaces_volumes_from_the_archive t_backup_includes_the_ssh_key_store \
+         t_restore_brings_back_the_ssh_key_store t_restore_of_an_old_archive_keeps_the_ssh_key_store \
+         t_restore_of_a_new_archive_does_not_import_from_the_home t_restore_of_an_old_archive_imports_the_legacy_home_key \
+         t_restore_of_an_old_archive_merges_with_the_store_without_duplicates t_restore_of_an_old_archive_without_a_valid_key_warns_about_add_key \
+         t_restore_of_an_old_archive_skips_a_symlinked_legacy_file \
+         t_restore_takes_a_safety_backup_first \
          t_restore_aborts_when_not_confirmed t_restore_with_yes_does_not_prompt \
          t_restore_stops_and_restarts_a_running_workspace t_restore_leaves_a_stopped_workspace_stopped \
          t_restore_refuses_invalid_archive_before_touching_anything t_restore_rejects_unknown_option \

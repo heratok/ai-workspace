@@ -39,7 +39,9 @@ instance_names() {
   IMAGE="$AIWS_NAME:latest"
   TS_VOLUME="${AIWS_VOL_PREFIX}_ts_state"
   VOLUMES=("${AIWS_VOL_PREFIX}_home" "${AIWS_VOL_PREFIX}_workspace")
-  ALL_VOLUMES=("${VOLUMES[@]}" "${AIWS_VOL_PREFIX}_ssh_host_keys" "$TS_VOLUME" "${AIWS_VOL_PREFIX}_mssql_data")
+  # Claves SSH autorizadas (almacén de root): lo crea compose, no create_volumes, y va en los respaldos
+  BACKUP_VOLUMES=("${VOLUMES[@]}" "${AIWS_VOL_PREFIX}_ssh_authorized_keys")
+  ALL_VOLUMES=("${BACKUP_VOLUMES[@]}" "${AIWS_VOL_PREFIX}_ssh_host_keys" "$TS_VOLUME" "${AIWS_VOL_PREFIX}_mssql_data")
 }
 instance_names "$(env_get AIWS_INSTANCE)"
 

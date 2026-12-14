@@ -38,7 +38,9 @@ start_ws() {
   local name="$1"; shift
   docker run -d --name "$P-$name" --init "${CAPS[@]}" --security-opt no-new-privileges:true "$@" \
     -v "$P-$name-home:/home/ai" -v "$P-$name-ws:/workspace" -v "$P-$name-keys:/etc/ssh/host_keys" \
+    -v "$P-$name-authkeys:/etc/ssh/authorized_keys" \
     -v "$ROOT/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro" \
+    -v "$ROOT/config/ws-doctor:/usr/local/bin/ws-doctor:ro" \
     -v "$ROOT/config/autostart.sh:/etc/ai-workspace/autostart.sh:ro" \
     -v "$ROOT/config/ws-tools:/usr/local/bin/ws-tools:ro" \
     -v "$ROOT/config/sshd-ai-workspace.conf:/etc/ssh/sshd_config.d/10-ai-workspace.conf:ro" \
@@ -104,6 +106,96 @@ t_sshd_forwarding_is_restricted() {
 allowtcpforwarding: local
 allowstreamlocalforwarding: no
 permittunnel: no" "$(cat "$TMP/fwd")"
+}
+
+# ---------------------------------------------------------------- S1: almacén de claves de root
+STORE=/etc/ssh/authorized_keys
+store_of() { docker exec "$P-$1" cat "$STORE/ai" 2>/dev/null || echo "(no existe)"; }
+# new_key <nombre> <ruta> [usuario]: par de claves sin frase en el contenedor; imprime la pública
+new_key() {
+  docker exec -u "${3:-root}" "$P-$1" sh -c "ssh-keygen -q -t ed25519 -N '' -C test -f $2 && cat $2.pub"
+}
+# can_login <nombre> <clave privada>: ¿sshd acepta esa clave para ai? (cliente root dentro del contenedor)
+can_login() {
+  docker exec "$P-$1" ssh -i "$2" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o IdentitiesOnly=yes -o ConnectTimeout=5 ai@127.0.0.1 'echo dentro' 2>/dev/null
+}
+# put_legacy <nombre> <contenido>: el usuario deja ~/.ssh/authorized_keys y se borra el archivo del almacén
+# (una instalación anterior a S1: el almacén aún no existe)
+put_legacy() {
+  docker exec -i -u ai "$P-$1" sh -c 'cat > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' <<< "$2"
+  docker exec "$P-$1" rm -f "$STORE/ai"
+}
+
+t_sshd_reads_keys_only_from_the_root_store() {
+  start_ws store; wait_ready store || { nok "el contenedor no arrancó"; return 0; }
+  assert_eq "sshd -T" "authorizedkeysfile /etc/ssh/authorized_keys/%u" \
+    "$(docker exec "$P-store" /usr/sbin/sshd -T 2>/dev/null | grep -m1 '^authorizedkeysfile ')"
+  assert_eq "carpeta root:root 755" "root:root 755" "$(docker exec "$P-store" stat -c '%U:%G %a' "$STORE")"
+  assert_eq "archivo vacío de root, 644" "root:root 644 0" "$(docker exec "$P-store" stat -c '%U:%G %a %s' "$STORE/ai")"
+  if as_ai store "echo x >> $STORE/ai" 2>/dev/null; then nok "ai pudo escribir el almacén"; else ok; fi
+}
+
+t_login_uses_the_store_and_ignores_keys_added_by_ai() {
+  start_ws login; wait_ready login || { nok "el contenedor no arrancó"; return 0; }
+  local pub; pub="$(new_key login /root/admin)"
+  docker exec -i "$P-login" sh -c "cat >> $STORE/ai" <<< "$pub"
+  assert_eq "entra con la clave del almacén" dentro "$(can_login login /root/admin)"
+  # Lo que haría un agente: generar su clave y autorizarla en ~/.ssh
+  as_ai login 'ssh-keygen -q -t ed25519 -N "" -f ~/agente && cat ~/agente.pub >> ~/.ssh/authorized_keys' >/dev/null
+  docker exec "$P-login" cp /home/ai/agente /root/agente
+  assert_eq "la clave que se puso ai no entra" "" "$(can_login login /root/agente)"
+  restart_ws login || { nok "no rearrancó"; return 0; }
+  assert_eq "tras reiniciar tampoco (no se importa)" "" "$(can_login login /root/agente)"
+  assert_eq "el almacén no cambió" "$pub" "$(store_of login)"
+  # Recrear el contenedor (update/upgrade) conserva el almacén: vive en un volumen
+  docker rm -f "$P-login" >/dev/null; start_ws login; wait_ready login || { nok "no volvió a arrancar"; return 0; }
+  assert_eq "el almacén sobrevive a recrear el contenedor" "$pub" "$(store_of login)"
+}
+
+t_legacy_keys_are_imported_once() {   # migración: sin archivo en el almacén, se importan las claves válidas de ~/.ssh
+  start_ws legacy; wait_ready legacy || { nok "el contenedor no arrancó"; return 0; }
+  local k1 k2; k1="$(new_key legacy /tmp/k1)"; k2="$(new_key legacy /tmp/k2)"
+  put_legacy legacy "# comentario
+$k1
+ssh-ed25519 AAAAroto
+basura"
+  restart_ws legacy || { nok "no rearrancó"; return 0; }
+  assert_eq "importa solo la clave válida" "$k1" "$(store_of legacy)"
+  assert_eq "de root, 644" "root:root 644" "$(docker exec "$P-legacy" stat -c '%U:%G %a' "$STORE/ai")"
+  assert_has "lo anuncia" "$(docker logs "$P-legacy" 2>&1)" "importada"
+  as_ai legacy "echo '$k2' >> ~/.ssh/authorized_keys"
+  docker restart "$P-legacy" >/dev/null; wait_ready legacy 3 || { nok "no rearrancó"; return 0; }
+  assert_eq "una sola vez: lo agregado después no se importa" "$k1" "$(store_of legacy)"
+  assert_eq "el archivo legado de .ssh no se toca" ai "$(owner legacy /home/ai/.ssh/authorized_keys)"
+}
+
+t_existing_empty_store_is_not_overwritten() {
+  start_ws empty; wait_ready empty || { nok "el contenedor no arrancó"; return 0; }
+  assert_eq "arranque nuevo: almacén vacío" "" "$(store_of empty)"
+  as_ai empty "echo '$(new_key empty /tmp/k1)' > ~/.ssh/authorized_keys"
+  restart_ws empty || { nok "no rearrancó"; return 0; }
+  assert_eq "sigue vacío" "" "$(store_of empty)"
+}
+
+t_symlinked_legacy_file_is_not_imported() {   # root no sigue enlaces del home
+  start_ws legacylink; wait_ready legacylink || { nok "el contenedor no arrancó"; return 0; }
+  local k1; k1="$(new_key legacylink /home/ai/otra ai)"
+  put_legacy legacylink ""
+  as_ai legacylink 'rm -f ~/.ssh/authorized_keys && ln -s ~/otra.pub ~/.ssh/authorized_keys'
+  restart_ws legacylink || { nok "no rearrancó"; return 0; }
+  assert_eq "no importa a través del enlace" "" "$(store_of legacylink)"
+  assert_has "avisa del enlace" "$(docker logs "$P-legacylink" 2>&1)" "enlace simbólico"
+  [[ -n "$k1" ]] && ok || nok "no se generó la clave de prueba"
+}
+
+t_doctor_reports_the_store() {
+  start_ws doc; wait_ready doc || { nok "el contenedor no arrancó"; return 0; }
+  local out; out="$(docker exec -u ai "$P-doc" ws-doctor 2>&1)"
+  assert_has "sin claves: cómo agregarlas" "$out" "setup.sh add-key"
+  docker exec -i "$P-doc" sh -c "cat >> $STORE/ai" <<< "$(new_key doc /root/admin)"
+  out="$(docker exec -u ai "$P-doc" ws-doctor 2>&1)"
+  assert_has "con claves: dónde están" "$out" "1 clave(s) en $STORE/ai"
 }
 
 t_stop_shuts_down_devdb_cleanly() {          # docker stop: PostgreSQL y Redis se apagan antes que sshd, sin SIGKILL
@@ -282,6 +374,9 @@ t_agent_cli_sync_without_network_does_not_block_boot() {   # ws-tools sync va en
 
 for t in t_fresh_home_gets_install_dirs_owned_by_ai t_planted_symlinks_are_not_followed_by_root \
          t_regular_file_ssh_does_not_block_boot t_sshd_forwarding_is_restricted \
+         t_sshd_reads_keys_only_from_the_root_store t_login_uses_the_store_and_ignores_keys_added_by_ai \
+         t_legacy_keys_are_imported_once t_existing_empty_store_is_not_overwritten \
+         t_symlinked_legacy_file_is_not_imported t_doctor_reports_the_store \
          t_stop_shuts_down_devdb_cleanly t_sshd_death_shuts_down_devdb \
          t_stop_during_a_slow_autostart_shuts_down_devdb \
          t_herdr_server_starts_with_the_container t_herdr_autostart_can_be_disabled \

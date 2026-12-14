@@ -20,11 +20,11 @@ Se ejecutan desde la carpeta de la instancia (`./setup.sh COMANDO` o `bash setup
 | `rollback [--yes]` | Vuelve a la versión anterior al último `upgrade` y reconstruye. Si tienes cambios locales en archivos del repo los guarda con `git stash` (pregunta antes, como `upgrade`; `--yes` no pregunta) |
 | `components` | Elige qué agentes y herramientas trae la imagen (y reconstruye) |
 | `resources [--mem 4g --cpus 2 ...]` | Ver límites y uso real, o cambiarlos sin reconstruir (`--set` pregunta cada valor, `--no-apply` solo guarda) |
-| `backup` | Respalda el home y los proyectos (incluidas las bases de `devdb`) en `./backups/*.tar.gz`, con su checksum `.sha256`. Los archivos son del usuario que ejecuta `setup.sh`, con permisos 600. Se escribe como `.partial` y solo se renombra al terminar bien: si falla no queda ningún respaldo con nombre válido y las bases locales se vuelven a arrancar. Conserva los últimos 5 respaldos (`AIWS_BACKUP_KEEP`); cada `.sha256` se borra junto con su respaldo |
-| `restore [ARCHIVO] [--yes]` | Restaura un respaldo (por defecto el más reciente de la instancia). Verifica el checksum, rechaza respaldos de otra instancia, **reemplaza** el contenido de home y proyectos y antes hace un respaldo de seguridad del estado actual (ese respaldo no borra respaldos viejos). Si la extracción falla, vuelve al respaldo de seguridad y termina con error. Si el workspace está corriendo lo detiene y lo vuelve a arrancar. En el menú: opción 12 (el más reciente, con confirmación) |
+| `backup` | Respalda el home, los proyectos (incluidas las bases de `devdb`) y las claves SSH autorizadas en `./backups/*.tar.gz`, con su checksum `.sha256`. Los archivos son del usuario que ejecuta `setup.sh`, con permisos 600. Se escribe como `.partial` y solo se renombra al terminar bien: si falla no queda ningún respaldo con nombre válido y las bases locales se vuelven a arrancar. Conserva los últimos 5 respaldos (`AIWS_BACKUP_KEEP`); cada `.sha256` se borra junto con su respaldo |
+| `restore [ARCHIVO] [--yes]` | Restaura un respaldo (por defecto el más reciente de la instancia). Verifica el checksum, rechaza respaldos de otra instancia, **reemplaza** el contenido de home, proyectos y claves SSH autorizadas y antes hace un respaldo de seguridad del estado actual (ese respaldo no borra respaldos viejos). Si la extracción falla, vuelve al respaldo de seguridad y termina con error. Si el workspace está corriendo lo detiene y lo vuelve a arrancar. Un respaldo anterior al almacén de claves no lo trae: las claves autorizadas actuales se conservan y, al terminar, se importan al almacén las claves válidas del home restaurado (sin duplicar las que ya están); si no queda ninguna clave y el almacén está vacío, avisa que ejecutes `./setup.sh add-key`. Un respaldo que sí trae el almacén no importa nada del home. En el menú: opción 12 (el más reciente, con confirmación) |
 | `clean [--deep]` | Limpia imágenes viejas y logs antiguos (los respaldos solo rotan con `backup`) |
 | `migrate` | Aplica manualmente las migraciones pendientes |
-| `add-key` | Autoriza una clave SSH. Sin argumento la pide para **pegar**; también acepta `'ssh-ed25519 AAAA...'`, `RUTA.pub` o `github:usuario` |
+| `add-key` | Autoriza una clave SSH. Sin argumento la pide para **pegar**; también acepta `'ssh-ed25519 AAAA...'`, `RUTA.pub` o `github:usuario`. Es la única forma de autorizar claves: ver [Claves SSH autorizadas](#claves-ssh-autorizadas) |
 | `status` / `logs` | Estado y registros de los contenedores |
 | `shell` | Abre una shell como `ai` dentro del workspace |
 | `psql` | Abre `psql` contra el PostgreSQL local de `devdb` |
@@ -105,6 +105,12 @@ En `install` la descarga corre en segundo plano mientras se conecta Tailscale, a
 - **`./setup.sh clean --deep`** también borra la caché de build y las imágenes sin uso de **todo** Docker del servidor. Pide confirmación.
 - Límites configurables: `AIWS_LOG_KEEP=50 ./setup.sh clean` y `AIWS_BACKUP_KEEP=10 ./setup.sh backup`.
 
+### Claves SSH autorizadas
+
+sshd solo lee las claves de `/etc/ssh/authorized_keys/ai`, un archivo de **root** (volumen `ai_ssh_authorized_keys`): el usuario `ai`, y por lo tanto un agente, no puede darse acceso SSH. **`~/.ssh/authorized_keys` ya no se consulta**: una clave agregada ahí a mano no funciona; usa `./setup.sh add-key` en el servidor. `./setup.sh doctor` muestra cuántas claves hay.
+
+Al actualizar desde una versión anterior, el primer arranque copia **una sola vez** las claves válidas de `~/.ssh/authorized_keys` al almacén (si es un enlace simbólico o no es un archivo regular no se copia nada). Desde ese momento el almacén existe, aunque quede vacío, y el arranque no lo vuelve a llenar desde `~/.ssh`: un agente no puede darse acceso. La única excepción es `restore` de un respaldo anterior al almacén, que sí importa las claves del home restaurado porque lo pide el operador (ver la fila `restore`).
+
 ### Volúmenes
 
 Los nombres son los de la instancia principal. En una instancia con alias `foo` son `ai-workspace-foo_home`, `ai-workspace-foo_workspace`, etc.
@@ -114,5 +120,6 @@ Los nombres son los de la instancia principal. En una instancia con alias `foo` 
 | `ai_home` | Home del usuario: configuraciones, instalaciones sin root y **datos de PostgreSQL y Redis** (`~/.local/share/devdb`) | Pierdes tu configuración personal y tus bases locales |
 | `ai_workspace` | Proyectos | **Pierdes tus proyectos** |
 | `ai_ssh_host_keys` | Identidad SSH del servidor | Los clientes verán una alerta de "host key changed" |
+| `ai_ssh_authorized_keys` | Claves SSH autorizadas (`/etc/ssh/authorized_keys/ai`, de root). Va en `backup` | Nadie entra por SSH hasta `./setup.sh add-key` |
 | `ai_ts_state` | Identidad del nodo en Tailscale | Se crea un nodo nuevo y el script vuelve a pedir la key o el login |
 | `ai_mssql_data` | Datos de SQL Server (si lo usas) | **Pierdes esas bases** |

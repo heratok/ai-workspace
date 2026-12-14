@@ -12,7 +12,7 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   local dest="$SCRIPT_DIR/backups" file v mounts=() rotate=true img sum written=false
   [[ "${1:-}" == --no-rotate ]] && rotate=false
   LAST_BACKUP=""
-  for v in "${VOLUMES[@]}"; do
+  for v in "${BACKUP_VOLUMES[@]}"; do
     docker volume inspect "$v" >/dev/null 2>&1 && mounts+=(-v "$v:/v/$v:ro")
   done
   (( ${#mounts[@]} )) || { warn "No hay volúmenes de datos que respaldar."; return 0; }
@@ -25,7 +25,7 @@ backup() {   # backup [--no-rotate]: deja la ruta del respaldo en LAST_BACKUP (v
   img="$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)"
   # Si PostgreSQL local está corriendo, se detiene para un respaldo consistente
   docker exec -u "$WS_USER" "$CONTAINER" devdb stop all >/dev/null 2>&1 || true
-  info "Respaldando home y proyectos -> backups/$file"
+  info "Respaldando home, proyectos y claves SSH autorizadas -> backups/$file"
   # tar sale por stdout: el archivo lo crea este usuario (umask 077 -> 600), no root dentro del contenedor.
   # Se escribe como .partial y solo se renombra si tar terminó bien (nunca queda un respaldo a medias con nombre válido).
   # Ctrl+C/TERM: borra el .partial y reanuda las BD locales antes de salir.
@@ -99,6 +99,8 @@ backup_volumes() {  # volúmenes (nivel superior) contenidos en el archivo, uno 
   tar tz < "$1" | awk -F/ 'NF > 1 && $2 != "" { print $2 }' | sort -u
 }
 
+# Un respaldo anterior al almacén de claves no lo trae: restore solo vacía los volúmenes que vienen en el archivo,
+# así que las claves autorizadas actuales se conservan; y el home restaurado se importa al almacén (import_legacy_keys).
 validate_backup() {  # validate_backup ARCHIVO: integridad, checksum y que SOLO traiga volúmenes de esta instancia
   local f="$1" v ov known found=0
   if [[ -f "$f.sha256" ]]; then
@@ -108,7 +110,7 @@ validate_backup() {  # validate_backup ARCHIVO: integridad, checksum y que SOLO 
   tar tz < "$f" >/dev/null 2>&1 || die "El archivo no es un tar.gz válido: $(basename "$f")"
   while IFS= read -r v; do
     known=false
-    for ov in "${VOLUMES[@]}"; do [[ "$v" == "$ov" ]] && known=true; done
+    for ov in "${BACKUP_VOLUMES[@]}"; do [[ "$v" == "$ov" ]] && known=true; done
     [[ "$known" == true ]] || die "El respaldo trae '$v', que no es un volumen de $AIWS_NAME. No se restaura."
     found=$((found + 1))
   done < <(backup_volumes "$f")
@@ -159,6 +161,7 @@ restore() {
   # shellcheck disable=SC2034  # lo lee die (lib/common.sh)
   DIE_HOOK=""
   if [[ "$was_running" == true ]]; then info "Arrancando el workspace..."; compose start "$WS_SERVICE" >/dev/null; fi
+  [[ " ${vols[*]} " == *" ${AIWS_VOL_PREFIX}_ssh_authorized_keys "* ]] || import_legacy_keys "$file"
   info "Restauración lista desde $(basename "$file")."
 }
 
@@ -174,4 +177,31 @@ extract_backup() {   # extract_backup ARCHIVO VOL...: vacía esos volúmenes y e
     "$(docker image inspect "$IMAGE" >/dev/null 2>&1 && echo "$IMAGE" || echo debian:13-slim)" \
     -c 'f="$1"; shift; for v in "$@"; do find "/v/$v" -mindepth 1 -delete; done; tar xzf "/b/$f" -C /v' \
     _ "$(basename "$file")" "$@"
+}
+
+# Un respaldo viejo no trae el almacén de claves y sshd ya no lee ~/.ssh: sin esto, restaurarlo en una instalación
+# nueva deja el almacén vacío y el admin queda fuera. El operador pide la restauración, así que aquí SÍ se importan
+# las claves válidas del home restaurado, con add_key (misma validación, dedup y dueño root). El arranque no importa.
+import_legacy_keys() {   # import_legacy_keys ARCHIVO (respaldo sin el volumen del almacén)
+  local f="$1" a b entry type name tmp n="0"
+  a="./${AIWS_VOL_PREFIX}_home/.ssh/authorized_keys"; b="${a#./}"
+  entry="$(tar tzvf "$f" 2>/dev/null | awk -v a="$a" -v b="$b" '$6 == a || $6 == b { printf "%s\t%s\n", substr($0, 1, 1), $6; exit }')"
+  type="${entry%%$'\t'*}"; name="${entry#*$'\t'}"
+  tmp="$(mktemp --suffix=.pub)"
+  if [[ "$type" == - ]]; then          # archivo del usuario: se filtran sus líneas de clave pública
+    tar xzOf "$f" "$name" 2>/dev/null | tr -d '\r' | grep -E '^(ssh-|ecdsa-|sk-)' > "$tmp" || true
+    n="$(wc -l < "$tmp" | tr -d ' ')"
+  elif [[ -n "$entry" ]]; then
+    warn "El home restaurado trae $name y no es un archivo regular: no se importa ninguna clave."
+  fi
+  if [[ "$n" != 0 ]]; then
+    if ( add_key "$tmp" ) >/dev/null 2>&1; then   # subshell: un die de add_key es un aviso, no un fallo de restore
+      info "Importadas $n clave(s) del home restaurado al almacén de claves SSH (sin duplicar las que ya estaban)."
+    else
+      warn "No se pudieron importar las claves del home restaurado (¿workspace detenido?). Ejecuta ./setup.sh add-key."
+    fi
+  elif ! docker exec "$CONTAINER" test -s "/etc/ssh/authorized_keys/$WS_USER"; then
+    warn "El home restaurado no trae ninguna clave válida y el almacén está vacío: no podrás entrar por SSH. Ejecuta ./setup.sh add-key."
+  fi
+  rm -f "$tmp"
 }

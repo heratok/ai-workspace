@@ -17,7 +17,7 @@ Source: `odd/tasks/priority3-backlog.md` (quoted verbatim).
 - [x] T2 S4-S6 worker (21f4b1c) — landing/src/**, landing/public/**
 - [x] T3 S7 worker (38b4779) — docker-compose.yml, tests/hardening.test.sh, docs/configuracion.md, README.md, env.example · Risk item 2
 - [x] T4 S8 worker (5d2a36f) — .github/workflows/latest.yml, scripts/update-pins.sh, tests (update-pins/ci), docs/desarrollo.md · Risk item 5
-- [ ] T5 verify T3+T4, full suite, PR
+- [x] T5 verify T3+T4, full suite, PR #41 (merged f9460f2)
 
 ## Log
 - L1 "si dale sigue con eso para ir mejorando mas el proyecto" (2026-12-11), answering the proposal: docs/landing pending items, cap_drop for the Tailscale sidecar and automatic npm version bumps.

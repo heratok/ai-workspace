@@ -4,8 +4,8 @@
 #
 #   bash tests/commands.test.sh
 #
-# Usa un "docker" y un "curl" simulados en un directorio temporal: authorized_keys vive en
-# $SB/fake/home/ai/.ssh y nunca se toca un contenedor real ni la red.
+# Usa un "docker" y un "curl" simulados en un directorio temporal: el almacén de claves de root
+# (/etc/ssh/authorized_keys/ai) vive en $SB/fake/etc/ssh y nunca se toca un contenedor real ni la red.
 # =============================================================================
 set -u
 
@@ -22,7 +22,8 @@ KEY_GH="ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCgithub octo@github"
 # ------------------------------------------------------------------- sandbox
 # docker simulado:
 #  - "exec -i C ssh-keygen -l -f -": una huella por clave; falla si alguna línea contiene ROTA
-#  - "exec -i C bash -c SCRIPT": corre SCRIPT en local con /home/ -> $F/home/, sin chown/chmod
+#  - "exec -i C bash -c SCRIPT": corre SCRIPT en local con /home/ -> $F/home/ y /etc/ssh/ -> $F/etc/ssh/,
+#    sin chown/chmod; el SCRIPT original queda en $F/script
 #  - "image inspect": éxito solo si existe $F/image
 #  - el resto tiene éxito sin hacer nada
 # curl simulado: https://github.com/octo.keys devuelve KEY_GH; cualquier otro usuario, 404.
@@ -41,8 +42,10 @@ if [[ "${1:-}" == exec ]]; then
   fi
   if [[ "${1:-}" == bash && "${2:-}" == -c ]]; then
     # Ownership and modes belong to the real container (Linux); Git Bash on Windows cannot set them
-    script="${3//\/home\//$F/home/}"; script="${script//chown -R/: }"
-    script="${script//install -d -m 700/mkdir -p}"; script="${script//chmod 600/: }"
+    printf '%s' "$3" > "$F/script"
+    script="${3//\/home\//$F/home/}"; script="${script//\/etc\/ssh\//$F/etc/ssh/}"; script="${script//chown -R/: }"
+    script="${script//install -d -o root -g root -m 755/mkdir -p}"; script="${script//chown root:root/: }"
+    script="${script//install -d -m 700/mkdir -p}"; script="${script//chmod 600/: }"; script="${script//chmod 644/: }"
     exec bash -c "$script"
   fi
   exit 0
@@ -73,7 +76,8 @@ load_setup() {
   # shellcheck disable=SC1091
   source "$SB/repo/setup.sh"
   set +eEu; trap - ERR
-  AUTH="$SB/fake/home/$WS_USER/.ssh/authorized_keys"
+  AUTH="$SB/fake/etc/ssh/authorized_keys/$WS_USER"
+  LEGACY="$SB/fake/home/$WS_USER/.ssh/authorized_keys"
 }
 
 # ================================================================ add-key
@@ -83,6 +87,18 @@ t_add_key_literal() {
   assert_eq "rc" 0 "$rc"
   assert_eq "authorized_keys" "$KEY_A" "$(cat "$AUTH" 2>/dev/null)"
   assert_has "informa la clave" "$out" "Clave autorizada"
+}
+
+t_add_key_writes_the_root_store_not_the_home() {   # S1: "ai" no puede escribir el almacén; ~/.ssh ya no se usa
+  load_setup
+  ( add_key "$KEY_A" >/dev/null 2>&1 )
+  assert_eq "almacén de root" "$KEY_A" "$(cat "$AUTH" 2>/dev/null)"
+  [[ ! -e "$LEGACY" ]] && ok || nok "no debía escribir ~/.ssh/authorized_keys"
+  local s; s="$(cat "$SB/fake/script" 2>/dev/null)"
+  assert_has "carpeta de root 0755" "$s" "install -d -o root -g root -m 755 "
+  assert_has "archivo de root" "$s" "chown root:root"
+  assert_has "archivo 0644" "$s" "chmod 644"
+  assert_lacks "no le da el archivo a ai" "$s" "chown -R"
 }
 
 t_add_key_from_pub_file_with_crlf() {   # copiada desde Windows: termina en \r\n
@@ -188,7 +204,7 @@ t_components_offers_rebuild_only_with_an_image() {
   assert_has "explica cómo aplicar" "$out" "./setup.sh update"
 }
 
-for t in t_add_key_literal t_add_key_from_pub_file_with_crlf t_add_key_from_github \
+for t in t_add_key_literal t_add_key_writes_the_root_store_not_the_home t_add_key_from_pub_file_with_crlf t_add_key_from_github \
          t_add_key_github_unknown_user_fails t_add_key_does_not_duplicate t_add_key_rejects_private_key \
          t_add_key_rejects_invalid_key t_add_key_missing_file_fails t_add_key_pasted_from_stdin \
          t_components_saves_toggles_to_env t_components_cancel_changes_nothing \

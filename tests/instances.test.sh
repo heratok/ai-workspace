@@ -82,7 +82,8 @@ t_setup_default_names() {
   assert_eq "IMAGE" "ai-workspace:latest" "$IMAGE"
   assert_eq "TS_VOLUME" "ai_ts_state" "$TS_VOLUME"
   assert_eq "VOLUMES" "ai_home,ai_workspace" "$(join "${VOLUMES[@]}")"
-  assert_eq "ALL_VOLUMES" "ai_home,ai_workspace,ai_ssh_host_keys,ai_ts_state,ai_mssql_data" "$(join "${ALL_VOLUMES[@]}")"
+  assert_eq "BACKUP_VOLUMES" "ai_home,ai_workspace,ai_ssh_authorized_keys" "$(join "${BACKUP_VOLUMES[@]}")"
+  assert_eq "ALL_VOLUMES" "ai_home,ai_workspace,ai_ssh_authorized_keys,ai_ssh_host_keys,ai_ts_state,ai_mssql_data" "$(join "${ALL_VOLUMES[@]}")"
 }
 
 t_setup_default_alias_word() {
@@ -104,8 +105,10 @@ t_setup_alias_names() {
   assert_eq "IMAGE" "ai-workspace-foo:latest" "$IMAGE"
   assert_eq "TS_VOLUME" "ai-workspace-foo_ts_state" "$TS_VOLUME"
   assert_eq "VOLUMES" "ai-workspace-foo_home,ai-workspace-foo_workspace" "$(join "${VOLUMES[@]}")"
+  assert_eq "BACKUP_VOLUMES" "ai-workspace-foo_home,ai-workspace-foo_workspace,ai-workspace-foo_ssh_authorized_keys" \
+    "$(join "${BACKUP_VOLUMES[@]}")"
   assert_eq "ALL_VOLUMES" \
-    "ai-workspace-foo_home,ai-workspace-foo_workspace,ai-workspace-foo_ssh_host_keys,ai-workspace-foo_ts_state,ai-workspace-foo_mssql_data" \
+    "ai-workspace-foo_home,ai-workspace-foo_workspace,ai-workspace-foo_ssh_authorized_keys,ai-workspace-foo_ssh_host_keys,ai-workspace-foo_ts_state,ai-workspace-foo_mssql_data" \
     "$(join "${ALL_VOLUMES[@]}")"
 }
 
@@ -368,7 +371,8 @@ t_install_alias_taken() {
   fake_container "ai-workspace-4-ts";    assert_ok "por sidecar" aiws_alias_taken 4
   fake_container "ai-workspace-5-mssql"; assert_ok "por mssql" aiws_alias_taken 5
   fake_volume "ai-workspace-6_home";     assert_ok "por volumen home" aiws_alias_taken 6
-$1  fake_volume "ai-workspace-9_ssh_host_keys"; assert_ok "por volumen ssh" aiws_alias_taken 9
+  fake_volume "ai-workspace-9_ssh_host_keys"; assert_ok "por volumen ssh" aiws_alias_taken 9
+  fake_volume "ai-workspace-11_ssh_authorized_keys"; assert_ok "por volumen de claves ssh" aiws_alias_taken 11
   fake_volume "ai-workspace-10_mssql_data"; assert_ok "por volumen mssql" aiws_alias_taken 10
   assert_fail "otro libre" aiws_alias_taken 8
 }

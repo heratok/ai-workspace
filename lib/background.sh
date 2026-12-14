@@ -133,7 +133,7 @@ install_steps() {
   build_and_up --install
   if [[ -s "$PENDING_KEY" ]]; then
     add_key "$PENDING_KEY" && rm -f "$PENDING_KEY" && touch "$KEY_OK"
-  elif docker exec "$CONTAINER" test -s "/home/$WS_USER/.ssh/authorized_keys"; then
+  elif docker exec "$CONTAINER" test -s "/etc/ssh/authorized_keys/$WS_USER"; then
     touch "$KEY_OK"
   else
     warn "Sin clave SSH autorizada. Agrégala con: ./setup.sh add-key"
