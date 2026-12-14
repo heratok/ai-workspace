@@ -30,8 +30,10 @@ mk_root() {
   seed_pin CLAUDE_CODE_VERSION 2.1.296; seed_pin PI_VERSION 0.73.1; seed_pin OPENCODE_VERSION 1.19.0; seed_pin PNPM_VERSION 12.18.0
   seed_pin PLAYWRIGHT_VERSION 1.64.0; seed_pin PLAYWRIGHT_CLI_VERSION 0.1.22; seed_pin PLAYWRIGHT_MCP_VERSION 0.0.83
   seed_pin UV_VERSION 0.13.0; seed_pin MISE_VERSION v2026.10.8; seed_pin TS_IMAGE_TAG v1.104.1
+  seed_pin MISE_SHA256_AMD64 "$MISE_8_AMD"; seed_pin MISE_SHA256_ARM64 "$MISE_8_ARM"
   seed_pin HERDR_VERSION 0.9.4; seed_pin HERDR_SHA256_AMD64 "$SHA_C"; seed_pin HERDR_SHA256_ARM64 "$SHA_D"
-  seed_pin GENTLE_AI_VERSION 4.1.1; seed_pin DOPPLER_VERSION 3.77.0
+  seed_pin GENTLE_AI_VERSION 4.1.1; seed_pin GENTLE_AI_SHA256_AMD64 "$GENTLE_411_AMD"; seed_pin GENTLE_AI_SHA256_ARM64 "$GENTLE_411_ARM"
+  seed_pin DOPPLER_VERSION 3.77.0; seed_pin DOPPLER_SHA256_AMD64 "$DOPPLER_77_AMD"; seed_pin DOPPLER_SHA256_ARM64 "$DOPPLER_77_ARM"
   printf 'INSTALL_OPENCODE=false\nTS_HOSTNAME=mi-equipo\n' > "$R/.env"
   export PINS_ROOT="$R" PINS_FETCH="$FIX/fetch.sh"
 }
@@ -310,6 +312,72 @@ t_set_mise_keeps_the_v_prefix_everywhere() {
   assert_pin_everywhere MISE_VERSION v2026.10.9
 }
 
+# ------------------------------------------------- SHA256 fijados de mise, Gentle AI y Doppler (como Herdr)
+t_set_mise_gentle_ai_and_doppler_pin_the_checksums_of_their_linux_files() {
+  mk_root
+  local out; out="$(pin set mise 2026.10.9)"; assert_eq "código de salida (mise)" "0" "$?"
+  assert_has "mensaje con los sha" "$out" "mise fijado en v2026.10.9 (sha256 amd64 ${MISE_9_AMD:0:12}…, arm64 ${MISE_9_ARM:0:12}…)"
+  assert_pin_everywhere MISE_VERSION v2026.10.9
+  assert_pin_everywhere MISE_SHA256_AMD64 "$MISE_9_AMD"
+  assert_pin_everywhere MISE_SHA256_ARM64 "$MISE_9_ARM"
+  pin set gentle-ai 4.1.0 >/dev/null; assert_eq "código de salida (gentle-ai)" "0" "$?"
+  assert_pin_everywhere GENTLE_AI_VERSION 4.1.0
+  assert_pin_everywhere GENTLE_AI_SHA256_AMD64 "$GENTLE_410_AMD"
+  assert_pin_everywhere GENTLE_AI_SHA256_ARM64 "$GENTLE_410_ARM"
+  pin set doppler 3.78.0 >/dev/null; assert_eq "código de salida (doppler)" "0" "$?"
+  assert_pin_everywhere DOPPLER_VERSION 3.78.0
+  assert_pin_everywhere DOPPLER_SHA256_AMD64 "$DOPPLER_78_AMD"
+  assert_pin_everywhere DOPPLER_SHA256_ARM64 "$DOPPLER_78_ARM"
+  assert_eq "herdr intacto" "0.9.4|$SHA_C|$SHA_D" "$(dockerfile_default HERDR_VERSION)|$(dockerfile_default HERDR_SHA256_AMD64)|$(dockerfile_default HERDR_SHA256_ARM64)"
+}
+
+t_set_a_release_without_published_checksums_fails_and_changes_nothing() {
+  mk_root
+  local before out rc; before="$(snapshot)"
+  out="$(pin set mise 2026.9.0)"; rc=$?
+  (( rc != 0 )) && ok || nok "debía fallar si la release no trae checksum de sus binarios linux"
+  assert_has "mensaje claro" "$out" "La release 2026.9.0 de mise no trae binarios de linux con checksum publicado; no se puede fijar."
+  out="$(pin --target env set mise 2026.9.0)"; (( $? != 0 )) && ok || nok "tampoco en --target env"
+  assert_eq "archivos intactos" "$before" "$(snapshot)"
+  assert_eq "el .env tampoco cambia" "" "$(dotenv_value MISE_VERSION)$(dotenv_value MISE_SHA256_AMD64)"
+}
+
+t_set_in_env_target_writes_the_version_and_its_checksums() {
+  mk_root
+  local before; before="$(snapshot_files)"
+  pin --target env set doppler 3.78.0 >/dev/null; assert_eq "código de salida" "0" "$?"
+  assert_eq "doppler y sus checksums" "3.78.0|$DOPPLER_78_AMD|$DOPPLER_78_ARM" \
+    "$(dotenv_value DOPPLER_VERSION)|$(dotenv_value DOPPLER_SHA256_AMD64)|$(dotenv_value DOPPLER_SHA256_ARM64)"
+  assert_eq "archivos del repo intactos" "$before" "$(snapshot_files)"
+}
+
+t_apply_and_reset_know_the_new_checksum_keys() {
+  mk_root
+  export PINS_FETCH="$TMP/no-existe-fetch.sh"
+  local rep out; rep="$(write_report "$TMP/apply-sha.tsv" \
+    $'GENTLE_AI_VERSION\t4.1.1\t4.1.0' \
+    $'GENTLE_AI_SHA256_AMD64\t'"$GENTLE_411_AMD"$'\t'"$GENTLE_410_AMD" \
+    $'GENTLE_AI_SHA256_ARM64\t'"$GENTLE_411_ARM"$'\t'"$GENTLE_410_ARM" \
+    $'MISE_SHA256_ARM64\t'"$MISE_8_ARM"$'\t'"$MISE_9_ARM")"
+  out="$(pin apply "$rep")"; assert_eq "código de salida" "0" "$?"
+  assert_has "cuenta lo que aplicó" "$out" "4 valor"
+  assert_pin_everywhere GENTLE_AI_VERSION 4.1.0
+  assert_pin_everywhere GENTLE_AI_SHA256_AMD64 "$GENTLE_410_AMD"
+  assert_pin_everywhere GENTLE_AI_SHA256_ARM64 "$GENTLE_410_ARM"
+  assert_pin_everywhere MISE_SHA256_ARM64 "$MISE_9_ARM"
+  local before; before="$(snapshot_files)"
+  rep="$(write_report "$TMP/apply-sha-bad.tsv" $'DOPPLER_SHA256_AMD64\t'"$DOPPLER_77_AMD"$'\tno-es-un-sha256')"
+  out="$(pin apply "$rep")"; (( $? != 0 )) && ok || nok "un checksum inválido debe rechazarse"
+  assert_has "nombra la clave" "$out" "Checksum inválido para DOPPLER_SHA256_AMD64 en el informe: no-es-un-sha256"
+  assert_eq "archivos intactos" "$before" "$(snapshot_files)"
+  printf 'MISE_SHA256_AMD64=%s\nGENTLE_AI_SHA256_ARM64=%s\nDOPPLER_SHA256_AMD64=%s\nDOPPLER_SHA256_ARM64=%s\n' \
+    "$MISE_9_AMD" "$GENTLE_410_ARM" "$DOPPLER_78_AMD" "$DOPPLER_78_ARM" >> "$R/.env"
+  out="$(pin --target env reset)"; assert_eq "reset: código de salida" "0" "$?"
+  assert_has "reset cuenta las 4" "$out" "Quité 4 versión(es) fijada(s) del .env"
+  assert_eq "sin checksums en el .env" "0" "$(( $(dotenv_count MISE_SHA256_AMD64) + $(dotenv_count GENTLE_AI_SHA256_ARM64) + $(dotenv_count DOPPLER_SHA256_AMD64) + $(dotenv_count DOPPLER_SHA256_ARM64) ))"
+  assert_eq "líneas ajenas intactas" "mi-equipo" "$(dotenv_value TS_HOSTNAME)"
+}
+
 t_set_tailscale_updates_compose_and_env_example_but_not_the_dockerfile() {
   mk_root
   local df; df="$(cksum < "$R/Dockerfile")"
@@ -350,11 +418,11 @@ t_reset_removes_only_pin_overrides_from_dotenv() {
   local out; out="$(pin --target env reset)"; assert_eq "código de salida" "0" "$?"
   assert_eq "claude-code sin override" "0" "$(dotenv_count CLAUDE_CODE_VERSION)"
   assert_eq "herdr y sus sha sin override" "0" "$(( $(dotenv_count HERDR_VERSION) + $(dotenv_count HERDR_SHA256_AMD64) + $(dotenv_count HERDR_SHA256_ARM64) ))"
-  assert_eq "mise sin override" "0" "$(dotenv_count MISE_VERSION)"
+  assert_eq "mise y sus sha sin override" "0" "$(( $(dotenv_count MISE_VERSION) + $(dotenv_count MISE_SHA256_AMD64) + $(dotenv_count MISE_SHA256_ARM64) ))"
   assert_eq "líneas ajenas intactas" "mi-equipo" "$(dotenv_value TS_HOSTNAME)"
   assert_eq "opencode=false intacto" "false" "$(dotenv_value INSTALL_OPENCODE)"
   assert_eq "archivos del repo intactos" "$before" "$(snapshot_files)"
-  assert_has "informa (5 líneas: claude-code, mise y herdr con sus 2 checksums)" "$out" "5 versión"
+  assert_has "informa (7 líneas: claude-code, y mise y herdr con sus 2 checksums)" "$out" "7 versión"
 }
 
 t_reset_needs_the_env_target() {
@@ -469,7 +537,7 @@ t_report_lists_only_the_values_that_change() {
   mk_root
   pin --report "$TMP/r1.tsv" latest all </dev/null >/dev/null; assert_eq "código de salida" "0" "$?"
   assert_eq "clave, antes y ahora de cada valor que cambia (y solo esos)" \
-    $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310\nPLAYWRIGHT_VERSION\t1.64.0\t1.65.0\nMISE_VERSION\tv2026.10.8\tv2026.10.9\nDOPPLER_VERSION\t3.77.0\t3.78.0' \
+    $'CLAUDE_CODE_VERSION\t2.1.296\t2.1.310\nPLAYWRIGHT_VERSION\t1.64.0\t1.65.0\nMISE_VERSION\tv2026.10.8\tv2026.10.9\n'"MISE_SHA256_AMD64"$'\t'"$MISE_8_AMD"$'\t'"$MISE_9_AMD"$'\nMISE_SHA256_ARM64\t'"$MISE_8_ARM"$'\t'"$MISE_9_ARM"$'\nDOPPLER_VERSION\t3.77.0\t3.78.0\nDOPPLER_SHA256_AMD64\t'"$DOPPLER_77_AMD"$'\t'"$DOPPLER_78_AMD"$'\nDOPPLER_SHA256_ARM64\t'"$DOPPLER_77_ARM"$'\t'"$DOPPLER_78_ARM" \
     "$(cat "$TMP/r1.tsv")"
 }
 
@@ -522,7 +590,7 @@ write_report() {   # write_report <archivo> <línea...>: líneas "CLAVE<TAB>ante
 other_pins() {   # valor (Dockerfile|compose|env.example) de cada pin que el informe de la prueba no nombra
   local k
   for k in PI_VERSION OPENCODE_VERSION PNPM_VERSION PLAYWRIGHT_VERSION PLAYWRIGHT_CLI_VERSION PLAYWRIGHT_MCP_VERSION \
-           UV_VERSION TS_IMAGE_TAG GENTLE_AI_VERSION DOPPLER_VERSION; do
+           UV_VERSION TS_IMAGE_TAG GENTLE_AI_VERSION GENTLE_AI_SHA256_AMD64 DOPPLER_VERSION DOPPLER_SHA256_ARM64; do
     printf '%s=%s|%s|%s\n' "$k" "$(dockerfile_default "$k")" "$(compose_default "$k")" "$(env_value "$k")"
   done
 }
@@ -597,7 +665,9 @@ for t in t_script_exists_and_has_help t_list_herdr_shows_five_stable_versions_ne
          t_latest_refuses_a_deprecated_npm_package_and_changes_nothing t_check_env_target_marks_overrides_and_uses_dotenv_value t_check_env_target_skips_disabled_components \
          t_set_env_target_writes_only_to_dotenv t_set_env_target_replaces_instead_of_duplicating t_set_env_target_requires_an_existing_dotenv \
          t_set_herdr_in_env_target_writes_version_and_both_checksums t_set_latest_keyword_resolves_the_newest_version t_set_npm_unknown_or_prerelease_version_fails_and_changes_nothing \
-         t_set_mise_keeps_the_v_prefix_everywhere t_set_tailscale_updates_compose_and_env_example_but_not_the_dockerfile t_set_uv_doppler_and_the_other_npm_packages \
+         t_set_mise_keeps_the_v_prefix_everywhere t_set_mise_gentle_ai_and_doppler_pin_the_checksums_of_their_linux_files \
+         t_set_a_release_without_published_checksums_fails_and_changes_nothing t_set_in_env_target_writes_the_version_and_its_checksums \
+         t_apply_and_reset_know_the_new_checksum_keys t_set_tailscale_updates_compose_and_env_example_but_not_the_dockerfile t_set_uv_doppler_and_the_other_npm_packages \
          t_list_npm_shows_stable_versions_newest_first_without_prereleases t_list_mise_shows_values_with_the_v t_reset_removes_only_pin_overrides_from_dotenv \
          t_reset_needs_the_env_target t_latest_all_in_env_target_updates_enabled_tools_and_skips_disabled_ones \
          t_runs_without_perl_check_list_and_set t_runs_without_perl_env_target_and_reset t_dotenv_keeps_its_permissions_and_a_missing_final_newline_is_handled \

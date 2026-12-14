@@ -146,6 +146,8 @@ Una versión fijada distinta de la del repo hace que la imagen se construya en t
 
 Herdr, Gentle AI y Doppler ya no se instalan ejecutando un script descargado en el momento: el build baja el binario de esa versión y comprueba su checksum. **No cambies a mano** los checksums de Herdr: usa `./setup.sh tools` (en un servidor) o `scripts/update-pins.sh` (en el repo), que mantienen la versión y sus checksums consistentes y los calculan solos.
 
+En Herdr, mise, Gentle AI y Doppler la versión y sus dos checksums (`_SHA256_AMD64`/`_SHA256_ARM64`) son **un solo grupo**: el build usa la versión y el SHA que le pasan juntos, así que una versión distinta en el `.env` sin sus dos checksums haría fallar el build en `sha256sum -c` (y el `./setup.sh update` no terminaría). Si un `.env` viejo trae ese grupo incompleto, la migración `006` quita la versión y sus checksums y el servidor vuelve a la versión que fija el repo (avisa al hacerlo); para usar otra, pídenla con `./setup.sh tools`, que escribe el grupo completo.
+
 **Para quien mantiene el repo**, `scripts/update-pins.sh` reescribe `Dockerfile`, `docker-compose.yml` y `env.example` (`--target repo`, por defecto) o solo el `.env` de un servidor (`--target env`, lo que usa `./setup.sh tools`):
 
 ```bash

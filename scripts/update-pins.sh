@@ -16,13 +16,13 @@
 # --report <archivo> (opcional, antes del comando): deja en ese archivo una línea por cada valor que cambia,
 #   "CLAVE<TAB>antes<TAB>ahora" (vacío si no cambió nada). Lo usa el job "smoke" de .github/workflows/latest.yml.
 #   apply <informe> vuelca esas líneas tal cual, sin consultar nada: así el job "pins" fija exactamente las
-#   versiones que se construyeron y se probaron en esa corrida (los sha256 de Herdr vienen en el informe).
+#   versiones que se construyeron y se probaron en esa corrida (los sha256 de los binarios vienen en el informe).
 #
 # --target repo (por defecto, para mantenedores): reescribe Dockerfile, docker-compose.yml y env.example.
 # --target env  (lo usa "./setup.sh tools" en el servidor): escribe SOLO en el .env, sin tocar archivos del
 #   repo (así "upgrade" no ve cambios locales) y omite los componentes desactivados (INSTALL_*=false).
-# Para Herdr toma el SHA256 de cada binario de linux (GitHub lo publica como "digest"); Gentle AI y Doppler
-# se verifican en el build con el checksums.txt de su release. Si algo falla no se toca ningún archivo.
+# Para mise, Herdr, Gentle AI y Doppler fija también el SHA256 del archivo linux de cada arquitectura (amd64 y arm64)
+# que baja el build; lo toma de GitHub, que lo publica como "digest" (ver sha_spec). Si algo falla no se toca ningún archivo.
 # Solo usa bash, curl, grep, sed y awk (el servidor únicamente garantiza Docker, git y curl: nada de perl ni jq;
 # en Oracle Linux, por ejemplo, perl existe pero no trae JSON::PP).
 # Variables: GITHUB_TOKEN (opcional, sube el límite de la API), PINS_ROOT, PINS_ENV y PINS_FETCH (pruebas).
@@ -35,7 +35,6 @@ TARGET=repo
 REPORT=""
 DEFAULT_COUNT=5
 TOOLS=(claude-code pi opencode pnpm playwright playwright-cli playwright-mcp uv mise tailscale herdr gentle-ai doppler)
-HERDR_SHA_KEYS=(HERDR_SHA256_AMD64 HERDR_SHA256_ARM64)
 
 die()  { echo "[error] $*" >&2; exit 1; }
 info() { echo "==> $*"; }
@@ -64,6 +63,24 @@ tool_spec() {
 }
 # Carga los campos de una herramienta en S_KIND S_LABEL S_KEY S_SRC S_TAGP S_VALP S_INDF S_FLAG
 load_spec() { IFS='|' read -r S_KIND S_LABEL S_KEY S_SRC S_TAGP S_VALP S_INDF S_FLAG <<< "$(tool_spec "$1")"; }
+
+# Herramientas cuyo binario el build verifica contra un SHA256 fijado en el repo, uno por arquitectura (ARG en el Dockerfile).
+# CLAVE amd64|archivo amd64|CLAVE arm64|archivo arm64 de la release ({v} = versión sin prefijo). Las demás no tienen.
+sha_spec() {
+  case "$1" in
+    mise)      echo "MISE_SHA256_AMD64|mise-v{v}-linux-x64|MISE_SHA256_ARM64|mise-v{v}-linux-arm64" ;;
+    herdr)     echo "HERDR_SHA256_AMD64|herdr-linux-x86_64|HERDR_SHA256_ARM64|herdr-linux-aarch64" ;;
+    gentle-ai) echo "GENTLE_AI_SHA256_AMD64|gentle-ai_{v}_linux_amd64.tar.gz|GENTLE_AI_SHA256_ARM64|gentle-ai_{v}_linux_arm64.tar.gz" ;;
+    doppler)   echo "DOPPLER_SHA256_AMD64|doppler_{v}_linux_amd64.tar.gz|DOPPLER_SHA256_ARM64|doppler_{v}_linux_arm64.tar.gz" ;;
+    *) return 1 ;;
+  esac
+}
+sha_keys() {   # sha_keys <herramienta>: "CLAVE_AMD64 CLAVE_ARM64" (nada si no fija checksums)
+  local spec k1 k2
+  spec="$(sha_spec "$1")" || return 0
+  IFS='|' read -r k1 _ k2 _ <<< "$spec"
+  echo "$k1 $k2"
+}
 
 # ---------------------------------------------------------------- red
 fetch() {   # fetch <url> [accept]
@@ -210,16 +227,21 @@ check_targets() {   # cada clave debe poder escribirse: si no, no se toca nada
 }
 
 # ---------------------------------------------------------------- fijar una versión
-herdr_digests() {   # "amd64 arm64" (sha256 de los binarios linux de esa versión)
-  local body out; body="$(fetch "https://api.github.com/repos/herdrdev/herdr/releases/tags/v$1")" || die "La versión $1 de herdr no existe en GitHub."
-  out="$(printf '%s' "$body" | grep -oE '"(name|digest)"[[:space:]]*:[[:space:]]*"[^"]*"' | awk -F'"' '
+release_digests() {   # release_digests <herramienta> <versión>: "amd64 arm64" (sha256 de sus archivos linux en esa release)
+  local id="$1" ver="$2" spec src tagp amd_file arm_file body out
+  spec="$(sha_spec "$id")" || die "$id no fija checksums."
+  IFS='|' read -r _ amd_file _ arm_file <<< "$spec"
+  amd_file="${amd_file//\{v\}/$ver}"; arm_file="${arm_file//\{v\}/$ver}"
+  IFS='|' read -r _ _ _ src tagp _ <<< "$(tool_spec "$id")"
+  body="$(fetch "https://api.github.com/repos/$src/releases/tags/$tagp$ver")" || die "La versión $ver de $id no existe en GitHub."
+  out="$(printf '%s' "$body" | grep -oE '"(name|digest)"[[:space:]]*:[[:space:]]*"[^"]*"' | awk -F'"' -v xf="$amd_file" -v af="$arm_file" '
     $2 == "name"   { n = $4 }
     $2 == "digest" { if (n != "") d[n] = $4; n = "" }
     function ok(s) { return length(s) == 71 && s ~ /^sha256:[0-9a-f]+$/ }
     END {
-      x = d["herdr-linux-x86_64"]; a = d["herdr-linux-aarch64"]
+      x = d[xf]; a = d[af]
       if (ok(x) && ok(a)) print substr(x, 8), substr(a, 8); else exit 3
-    }')" || die "La release $1 de herdr no trae binarios de linux con checksum publicado; no se puede fijar."
+    }')" || die "La release $ver de $id no trae binarios de linux con checksum publicado; no se puede fijar."
   echo "$out"
 }
 assert_version_exists() {   # assert_version_exists <id> <versión>
@@ -238,16 +260,17 @@ assert_version_exists() {   # assert_version_exists <id> <versión>
 valid_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 set_pin() {   # set_pin <herramienta> <versión|latest>
-  local id="$1" ver="${2#v}" amd="" arm=""
+  local id="$1" ver="${2#v}" amd="" arm="" digests k_amd k_arm
   load_spec "$id"
   if [[ "$2" == latest ]]; then ver="$(latest_of "$id")" || die "No pude averiguar la última versión de $id."; fi
   valid_version "$ver" || die "Versión inválida: '$2' (formato esperado: 1.2.3)"
   assert_version_exists "$id" "$ver"
-  if [[ "$id" == herdr ]]; then
-    read -r amd arm < <(herdr_digests "$ver")
-    check_targets "$S_KEY" 1 "${HERDR_SHA_KEYS[0]}" 1 "${HERDR_SHA_KEYS[1]}" 1
-    write_pin "$S_KEY" "$S_VALP$ver" "$S_INDF"; write_pin "${HERDR_SHA_KEYS[0]}" "$amd" 1; write_pin "${HERDR_SHA_KEYS[1]}" "$arm" 1
-    info "herdr fijado en $ver (sha256 amd64 ${amd:0:12}…, arm64 ${arm:0:12}…)"
+  if sha_spec "$id" >/dev/null; then   # la versión y sus dos checksums van siempre juntos
+    digests="$(release_digests "$id" "$ver")"; read -r amd arm <<< "$digests"
+    read -r k_amd k_arm <<< "$(sha_keys "$id")"
+    check_targets "$S_KEY" "$S_INDF" "$k_amd" 1 "$k_arm" 1
+    write_pin "$S_KEY" "$S_VALP$ver" "$S_INDF"; write_pin "$k_amd" "$amd" 1; write_pin "$k_arm" "$arm" 1
+    info "$id fijado en $S_VALP$ver (sha256 amd64 ${amd:0:12}…, arm64 ${arm:0:12}…)"
     return 0
   fi
   check_targets "$S_KEY" "$S_INDF"
@@ -263,7 +286,7 @@ tool_of_key() {   # tool_of_key <CLAVE>: "herramienta<TAB>¿en Dockerfile?" de u
   for t in "${TOOLS[@]}"; do
     load_spec "$t"
     if [[ "$S_KEY" == "$1" ]]; then printf '%s\t%s\n' "$t" "$S_INDF"; return 0; fi
-    if [[ "$t" == herdr && " ${HERDR_SHA_KEYS[*]} " == *" $1 "* ]]; then printf '%s\t%s\n' "$t" 1; return 0; fi
+    if [[ " $(sha_keys "$t") " == *" $1 "* ]]; then printf '%s\t%s\n' "$t" 1; return 0; fi
   done
   return 1
 }
@@ -386,7 +409,7 @@ cmd_reset() {
   local t k n=0
   for t in "${TOOLS[@]}"; do
     load_spec "$t"
-    for k in "$S_KEY" $([[ "$t" == herdr ]] && echo "${HERDR_SHA_KEYS[*]}"); do
+    for k in "$S_KEY" $(sha_keys "$t"); do
       if grep -qE "^$k=" "$ENV_FILE"; then drop_env_line "$ENV_FILE" "$k"; n=$((n + 1)); fi
     done
   done
