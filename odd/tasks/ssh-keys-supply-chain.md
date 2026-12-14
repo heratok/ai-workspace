@@ -161,3 +161,13 @@ key or checksum is checked against a value pinned in this repo.
   `tests/run-all.sh` in aiws-test:local (debian:13): 24/24 suites. ShellCheck v0.11.0
   `-x --source-path=SCRIPTDIR -S warning` on `lib/*.sh` and on `tests/pins.test.sh tests/restore.test.sh tests/modules.test.sh`:
   0 warnings. `tests/modules.test.sh` needed no change (no baseline function added or removed). Commit: pending (parent).
+- L11 Independent verify T4 (gentle-ai-verify, 2026-12-11, at 0151426): no blockers. S1, S3, S4, S5 met; S2, S6 met with
+  advisories. Fresh `docker build` rc=0 (debian FROM by digest, apt check_key gh+PGDG, mise/Herdr/Gentle AI/Doppler
+  `sha256sum -c` OK); `entrypoint.test.sh` on the fresh image 79 ok/0; run-all 24/24; shellcheck + hadolint as CI clean.
+  Adversarial S1: `ai` cannot grant itself access (legacy file, store write/replace/symlink/chmod, /etc/ssh, sshd drop-in,
+  symlinked home ssh dir + restart); store key works and survives recreation; legacy key imported once; old-format
+  backup restore leaves the store byte-identical. Advisories: (1) Dependabot may skip the interpolated mssql `image:`
+  (digest could freeze silently): confirm on the first weekly run; (2) mise prints a harmless self-update notice;
+  (3) Microsoft fingerprint and arm64 not built in this run (covered by L4/L8 scratch builds); (4) a key planted in the
+  legacy file before the upgrade is imported once (known, L7). Chained PR branches: feat/ssh-root-keys ->
+  feat/checksum-pins -> feat/apt-keys-image-digests (tip tree == feature branch; PR1 and PR1+2 tips run-all 24/24).
